@@ -44,6 +44,7 @@ function App() {
   const [filter, setFilter] = useState('all');
   const [refreshing, setRefreshing] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
   const flash = useCallback((message, kind = 'success') => {
     setNotice({ message, kind });
@@ -97,7 +98,7 @@ function App() {
     finally { setAuthBusy(false); }
   }
 
-  function logout() { localStorage.removeItem('tsw_token'); setToken(''); setUser(null); setTeam(null); setAdminSummary(null); setActiveView('overview'); flash('You have been signed out.'); }
+  function logout() { localStorage.removeItem('tsw_token'); setToken(''); setUser(null); setTeam(null); setAdminSummary(null); setActiveView('overview'); setProfileMenuOpen(false); flash('You have been signed out.'); }
 
   async function placeBid(lot) {
     if (!token) { flash('Sign in to place a bid.', 'error'); return; }
@@ -142,12 +143,12 @@ function App() {
       </nav>
       <div className="sidebar-bottom">
         <div className="help-card"><div className="help-icon"><CircleHelp size={17}/></div><div><strong>Need a quick guide?</strong><span>Learn how bidding works.</span></div><ChevronRight size={15}/><button aria-label="Show guide" onClick={() => setSelectedLot({ guide: true })}/></div>
-        <div className="sidebar-user"><div className="avatar">{user.name?.slice(0,1).toUpperCase()}</div><div className="sidebar-user-info"><strong>{user.name}</strong><span>{isAdmin ? 'Auction administrator' : isLeader ? 'Team lead' : 'Team member'}</span></div><button className="icon-button logout-button" title="Sign out" onClick={logout}><LogOut size={16}/></button></div>
+        <div className="sidebar-user"><div className="avatar">{user.name?.slice(0,1).toUpperCase()}</div><div className="sidebar-user-info"><strong>{user.name}</strong><span>{isAdmin ? 'Auction administrator' : isLeader ? 'Team lead' : 'Team member'}</span></div><button className="logout-button" title="Sign out" aria-label="Log out" onClick={logout}><LogOut size={15}/><span>Log out</span></button></div>
       </div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20}/></button><div className="breadcrumb">ARENA <ChevronRight size={13}/> <span>{activeView === 'overview' ? 'OVERVIEW' : activeView.replace('-', ' ').toUpperCase()}</span></div></div><div className="topbar-right"><div className="sync-status"><span className="live-dot"/> LIVE SYNC</div><button className={`icon-button refresh-button ${refreshing ? 'spin' : ''}`} title="Refresh data" onClick={() => loadData(true)}><RefreshCw size={16}/></button><div className="topbar-divider"/><div className="top-user"><div className="avatar avatar-small">{user.name?.slice(0,1).toUpperCase()}</div><div><strong>{user.name}</strong><span>{team?.name || (isAdmin ? 'Control room' : 'No team')}</span></div><ChevronDown size={14}/></div></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20}/></button><div className="breadcrumb">ARENA <ChevronRight size={13}/> <span>{activeView === 'overview' ? 'OVERVIEW' : activeView.replace('-', ' ').toUpperCase()}</span></div></div><div className="topbar-right"><div className="sync-status"><span className="live-dot"/> LIVE SYNC</div><button className={`icon-button refresh-button ${refreshing ? 'spin' : ''}`} title="Refresh data" onClick={() => loadData(true)}><RefreshCw size={16}/></button><div className="topbar-divider"/><div className="profile-menu-wrap"><button className="top-user profile-menu-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen(open => !open)}><div className="avatar avatar-small">{user.name?.slice(0,1).toUpperCase()}</div><div><strong>{user.name}</strong><span>{team?.name || (isAdmin ? 'Control room' : 'No team')}</span></div><ChevronDown size={14}/></button>{profileMenuOpen && <div className="profile-menu"><button onClick={logout}><LogOut size={15}/> Log out</button></div>}</div></div></header>
       <div className="page-content">
         {activeView === 'overview' && <>
           <section className="hero-panel"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-line"/> THE GAME IS ON</div><h1>Bid smart.<br/><em>Build boldly.</em></h1><p>Ideas are up for grabs. Stack your advantage, protect your credits, and build something worth shipping.</p><div className="hero-actions"><button className="btn-primary" onClick={() => setActiveView('projects')}>Explore problem statements <ArrowRight size={16}/></button><button className="btn-ghost" onClick={() => setSelectedLot({guide:true})}>How it works <CircleHelp size={16}/></button></div><div className="hero-footnote"><span><Check size={13}/> 8 curated challenges</span><span><Check size={13}/> Virtual credits only</span></div></div><div className="hero-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="hero-glow"/><div className="hero-token token-one"><Code2 size={19}/></div><div className="hero-token token-two"><Zap size={18}/></div><div className="hero-token token-three"><Blocks size={19}/></div><div className="auction-gavel"><Gavel size={74} strokeWidth={1.15}/></div><div className="hero-sticker"><span>TC</span><strong>100</strong><small>STARTING WALLET</small></div><div className="hero-art-label">MAKE EVERY<br/>CREDIT COUNT<span>↗</span></div></div><div className="hero-index">TSW / 001</div></section>

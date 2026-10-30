@@ -22,6 +22,17 @@ A full-stack team auction platform for the TechStack Wars college buildathon. Bu
 - Database: MongoDB / Mongoose
 - Auth: bcryptjs password hashing and JWT sessions
 
+## Backend architecture
+
+The Express backend is layered so HTTP concerns stay separate from auction and team business rules:
+
+- `server/config`: environment, MongoDB, and CORS configuration
+- `server/models`: the existing User, Team, AuctionLot, and Bid schemas
+- `server/routes` and `server/controllers`: API composition and HTTP responses
+- `server/services`: authentication, teams, auctions, bidding, leaderboard, and admin workflows
+- `server/middleware`, `server/validators`, `server/utils`, and `server/constants`: shared cross-cutting concerns
+- `server/app.js`: testable Express application; `server/index.js`: database connection and process startup
+
 ## Run locally
 
 Requirements: Node.js 20+ and a MongoDB database (MongoDB Atlas is fine).
@@ -31,6 +42,8 @@ Requirements: Node.js 20+ and a MongoDB database (MongoDB Atlas is fine).
 3. Install frontend dependencies: `npm --prefix client install`
 4. Start frontend and backend together: `npm run dev`
 5. Open the Vite URL printed in the terminal (normally `http://localhost:5173`).
+
+Run backend unit checks with `npm test`.
 
 The API runs on port 10000 by default. Vite requests `/api` from the same origin in production; for local development, configure a Vite proxy if you want the frontend to call the backend without setting `VITE_API_URL`. Add this to `client/vite.config.js` under `server`: `proxy: { '/api': 'http://localhost:10000' }`.
 
