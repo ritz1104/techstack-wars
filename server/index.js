@@ -36,6 +36,7 @@ async function start() {
   await connectDatabase(env.mongoUri);
   await migrateLegacyData();
   await seedLots();
+  await require('./services/packStore.service').loadDefaults((await require('./services/batch.service').getDefaultBatch())._id);
   await seedAdmin();
   await finalizeExpired();
   await recoverSequences();

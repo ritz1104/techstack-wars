@@ -137,20 +137,32 @@ The API runs on port 10000 by default. Vite requests `/api` from the same origin
 - Up to 4 teammates pick **Join team** and enter that invite code. 50 students means about 10 teams of 5.
 - Everyone opens **Live auction** in the sidebar. A "LIVE AUCTION RUNNING" banner also appears on every page once it starts.
 
-**Importing the catalog (CSV or Excel):** in Admin controls → *Problem statements*, use one of the template buttons:
-- **Excel template (both)**: one workbook with sheets *Problem statements* and *Tech & resources*, plus an *Instructions* sheet.
-- **CSV: problem statements** or **CSV: tech & resources**: a CSV holds one kind only.
+**Importing the catalog (CSV or Excel):** in Admin controls → *Problem statements*, download a template:
+- **Excel template (all):** sheets *Problem statements*, *Packs*, *Auction extras* and *Instructions*.
+- **CSV:** one per kind (problem statements, packs, auction extras).
 
-The templates come filled with the built-in catalog. Edit them and upload with **Preview import**. Every row is checked and listed as new, update or error; nothing is saved until you confirm. Re-importing a row with the same `problemStatementId` (or tech `slug`) updates it, as long as nobody has bid on it.
-- **Problem statement columns:** `problemStatementId`, `title`, `description` and `openingBid` are required. `techItems` is written as `Name:price:Must|Name:price:Optional`. `minimumBuy` can be left blank: it then defaults to the total of the Must items, and it must be at least that total. Optional: `category`, `difficulty`, `users`, `mvp` (lists separated by `|`), `flow`, `hardPart`, `demoScript`, `organization`, `sourceUrl`, `sourceEdition`, `order`.
-- **Tech & resources columns:** `title`, `type` (technology / resource / powerup) and `openingBid` are required. Optional: `category`, `description`, `included`, `slug`, `order`.
+They come filled with the built-in catalog. Upload with **Preview import**. Every row is checked and listed as new, update or error; nothing is saved until you confirm. Re-importing a row with the same ID/slug updates it.
+- **Problem statements:** `problemStatementId`, `title`, `description` and `openingBid` are required. `requiredCategories` lists the pack categories the winner must buy, e.g. `Tech stack|Database|Storage & media`. `minimumBuy` (credits reserved while bidding) defaults to the cheapest pack in each required category and must be at least that. `techItems` is optional recommended tech.
+- **Packs (the store):** `category`, `name` and `price` are required. `contents` (what's inside, separated by `|`) is shown to everyone. `accessUrl` and `accessInstructions` (starter repo, setup guide, keys) are revealed **only to teams that bought the pack**. `stock` is blank for unlimited, or a number to limit how many teams can buy it. `active` = yes/no.
+- **Auction extras:** `title`, `type` (technology / resource / powerup) and `openingBid`. These are auctioned. `contents`, `accessUrl` and `accessInstructions` are shown to the winner.
 
-**Compulsory tech stack pack:** while bidding, a problem statement's `minimumBuy` is reserved from the team's wallet. After a team wins, its lead must **buy the required pack** (all its Must items) on the Build sprint page. The reserve turns into spend, so the team's free credits don't change. Optional items can then be bought one by one from free credits.
-- Members see the pack but can't buy it.
-- The build sprint **cannot start** until every winning team has its pack. The admin panel shows who is missing it, with a **Buy missing packs for them** button (the start confirmation offers the same).
-- Reopening a won problem statement refunds its pack. **Reset auction** clears all packs.
+**Pack store and required categories:** every batch starts with the default store (*Load default packs* re-adds any missing):
+- Tech stack: MERN, Next.js, Django + React, FastAPI + React
+- Database: MongoDB Atlas, Supabase, PostgreSQL (Neon), Firestore
+- Storage & media: AWS S3, ImageKit, Cloudinary, Supabase Storage
+- Plus Auth, AI, Maps & location, Realtime, Background jobs, Deployment, and Charts & analytics.
 
-`npm run test:e2e` checks the import and tech-pack flow end to end against a throwaway in-memory database.
+**Replace the placeholder access instructions with your real starter repos before the event.** The admin store panel flags packs that still have no access info.
+
+**How teams buy:**
+- After winning a problem statement, the team lead must buy **at least one pack in every required category**, choosing which one (e.g. Supabase instead of MongoDB). Extra packs in any category can be bought with spare credits.
+- A purchase is refused if it would leave the team unable to afford its remaining required categories, and sold-out packs can't be bought.
+- The build sprint **cannot start** until every winning team covers its categories. The admin can **Buy missing packs for teams**, which picks the cheapest pack in stock.
+- Reopening a won problem statement refunds its packs and returns them to stock. Reset clears all purchases.
+
+**Build with what you bought:** the submission form can fill the tech stack from the team's packs. Locking the final submission requires the lead to confirm the project was built with those packs, and the packs are saved on the submission for judges.
+
+`npm run test:e2e` checks the import and pack-store flow end to end against a throwaway in-memory database.
 
 **During the auction:** the admin presses **START AUCTION**, and can put the same Live auction page on the projector. Every student sees the current problem statement, a countdown synced to the server clock, the highest bid, and the bid tape. Only eligible team leads see the bid buttons. Members see "Only your team lead can bid." The server closes each lot at its deadline and opens the next one by itself.
 

@@ -3,49 +3,66 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const catalog = require('../services/catalogImport.service');
-const { packFor } = require('../services/techPack.service');
-const { projectLots } = require('../constants/catalog');
+const { cheapestCost, requiredFor } = require('../services/packStore.service');
+const { defaultPacks, CATEGORIES, requiredCategoriesBySlug } = require('../constants/packs');
 
-test('techItems parse Must / Optional items with prices', () => {
+const store = defaultPacks.map(p => ({ ...p, stock: null, sold: 0, active: true }));
+
+test('techItems still parse (now informational recommended tech)', () => {
   const { items, errors } = catalog.parseTechItems('JWT auth kit:5:Must | Charts kit:8:Optional | LLM credits:20');
   assert.deepEqual(errors, []);
-  assert.deepEqual(items, [{ name: 'JWT auth kit', price: 5, need: 'Must' }, { name: 'Charts kit', price: 8, need: 'Optional' }, { name: 'LLM credits', price: 20, need: 'Must' }]);
+  assert.deepEqual(items.map(i => i.need), ['Must', 'Optional', 'Must']);
   assert.equal(catalog.parseTechItems('Broken item').errors.length, 1);
 });
 
-test('minimumBuy defaults to the required pack total and must cover it', () => {
-  const base = { problemStatementId: 'PS-1', title: 'T', description: 'D', openingBid: 20, techItems: 'A:5:Must|B:10:Must|C:8:Optional' };
-  assert.equal(catalog.normalizeProblem(base, 2).data.minimumBuy, 15);
-  assert.match(catalog.normalizeProblem({ ...base, minimumBuy: 10 }, 2).errors.join(), /must cover the required tech pack \(15/);
-  assert.deepEqual(catalog.normalizeProblem({ ...base, minimumBuy: 23 }, 2).errors, []);
-});
-
-test('headers are matched case-insensitively and tech types accept aliases', () => {
-  const row = catalog.normalizeTech({ Title: 'Mentor Token', Type: 'Power-up', 'Opening Bid': '10' }, 2);
+test('problem statements read requiredCategories, defaulting by built-in ID', () => {
+  const row = catalog.normalizeProblem({ problemStatementId: 'PS-1', title: 'T', description: 'D', openingBid: 20, requiredCategories: 'Tech stack | Database|Storage & media' }, 2);
   assert.deepEqual(row.errors, []);
-  assert.equal(row.data.type, 'powerup');
-  assert.equal(row.data.slug, 'mentor-token');
-  assert.ok(catalog.normalizeTech({ title: 'X', type: 'gadget', openingBid: 0 }, 2).errors.length >= 2);
+  assert.deepEqual(row.data.requiredCategories, ['Tech stack', 'Database', 'Storage & media']);
+  assert.equal(row.data.minimumBuy, null, 'blank minimumBuy is resolved against the store later');
+  const builtin = catalog.normalizeProblem({ problemStatementId: 'CIVICFIX', title: 'T', description: 'D', openingBid: 15 }, 2);
+  assert.deepEqual(builtin.data.requiredCategories, requiredCategoriesBySlug.civicfix);
 });
 
-test('the Excel template round-trips: every built-in row imports without errors', async () => {
+test('packs parse category, price, contents, stock and active', () => {
+  const row = catalog.normalizePack({ Category: 'Database', Name: 'Supabase Pack', Price: '8', Contents: 'SQL schema|RLS examples', Stock: '3', Active: 'yes', accessUrl: 'https://github.com/org/starter' }, 2);
+  assert.deepEqual(row.errors, []);
+  assert.equal(row.data.slug, 'supabase-pack');
+  assert.deepEqual(row.data.contents, ['SQL schema', 'RLS examples']);
+  assert.equal(row.data.stock, 3);
+  assert.equal(row.data.active, true);
+  assert.equal(catalog.normalizePack({ category: 'DB', name: 'x', price: 5, stock: '' }, 2).data.stock, null, 'blank stock = unlimited');
+  assert.equal(catalog.normalizePack({ category: 'DB', name: 'x', price: 5, active: 'no' }, 2).data.active, false);
+  assert.ok(catalog.normalizePack({ category: '', name: 'x', price: -1, accessUrl: 'ftp://x' }, 2).errors.length >= 3);
+});
+
+test('cheapest cost covers each category once and reports impossible ones', () => {
+  const cost = cheapestCost(store, ['Tech stack', 'Database', 'Storage & media', 'Auth', 'Maps & location']);
+  assert.equal(cost.total, 10 + 8 + 5 + 5 + 10);
+  assert.deepEqual(cost.impossible, []);
+  assert.deepEqual(cheapestCost(store, ['Quantum']).impossible, ['Quantum']);
+  const soldOut = store.map(p => p.slug === 'imagekit' || p.slug === 'cloudinary' || p.slug === 'supabase-storage' ? { ...p, stock: 1, sold: 1 } : p);
+  assert.equal(cheapestCost(soldOut, ['Storage & media']).total, 6, 'sold-out packs are skipped (S3 is next cheapest)');
+});
+
+test('every built-in problem statement is buildable from the default store', () => {
+  for (const [slug, categories] of Object.entries(requiredCategoriesBySlug)) {
+    assert.deepEqual(cheapestCost(store, categories).impossible, [], slug);
+    for (const c of categories) assert.ok(CATEGORIES.includes(c), `${slug}: ${c}`);
+  }
+  assert.deepEqual(requiredFor({ slug: 'ps-civicfix' }), requiredCategoriesBySlug.civicfix);
+  assert.deepEqual(requiredFor({ requiredCategories: ['AI', 'AI'] }), ['AI']);
+});
+
+test('the Excel template has the three sheets and every row is valid', async () => {
   const buffer = Buffer.from(await catalog.xlsxTemplate());
   const sections = await catalog.readFile(buffer, 'template.xlsx');
-  const problems = sections.find(s => s.kind === 'problems');
-  const tech = sections.find(s => s.kind === 'tech');
-  assert.equal(problems.rows.length, 8);
-  assert.equal(tech.rows.length, 18);
-  for (const { row, rowNumber } of problems.rows) assert.deepEqual(catalog.normalizeProblem(row, rowNumber).errors, [], `problem row ${rowNumber}`);
-  for (const { row, rowNumber } of tech.rows) assert.deepEqual(catalog.normalizeTech(row, rowNumber).errors, [], `tech row ${rowNumber}`);
-  const csv = await catalog.readFile(Buffer.from(catalog.csvTemplate('tech')), 'tech.csv');
-  assert.equal(csv[0].kind, 'tech');
-});
-
-test('the required pack is the Must items, falling back to minimumBuy', () => {
-  const civicfix = projectLots.find(lot => lot.slug === 'civicfix');
-  const pack = packFor(civicfix);
-  assert.equal(pack.requiredTotal, 23);
-  assert.equal(pack.requiredTotal, civicfix.minimumBuy);
-  assert.equal(pack.optional.length, 2);
-  assert.deepEqual(packFor({ techItems: [], minimumBuy: 30 }).required, [{ name: 'Core tech stack pack', price: 30, need: 'Must' }]);
+  const byKind = Object.fromEntries(sections.map(s => [s.kind, s]));
+  assert.equal(byKind.problems.rows.length, 8);
+  assert.equal(byKind.packs.rows.length, defaultPacks.length);
+  assert.equal(byKind.tech.rows.length, 5);
+  for (const { row, rowNumber } of byKind.problems.rows) assert.deepEqual(catalog.normalizeProblem(row, rowNumber).errors, [], `problem row ${rowNumber}`);
+  for (const { row, rowNumber } of byKind.packs.rows) assert.deepEqual(catalog.normalizePack(row, rowNumber).errors, [], `pack row ${rowNumber}`);
+  for (const { row, rowNumber } of byKind.tech.rows) assert.deepEqual(catalog.normalizeTech(row, rowNumber).errors, [], `extra row ${rowNumber}`);
+  for (const kind of ['packs', 'tech', 'problems']) assert.equal((await catalog.readFile(Buffer.from(catalog.csvTemplate(kind)), `${kind}.csv`))[0].kind, kind);
 });

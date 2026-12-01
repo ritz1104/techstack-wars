@@ -13,5 +13,6 @@ module.exports = {
   JudgeAssignment: require('./JudgeAssignment'),
   Evaluation: require('./Evaluation'),
   AuctionSequence: require('./AuctionSequence'),
-  TechPack: require('./TechPack')
+  Pack: require('./Pack'),
+  PackPurchase: require('./PackPurchase')
 };

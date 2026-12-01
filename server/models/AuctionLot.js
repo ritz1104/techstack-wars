@@ -23,7 +23,11 @@ const lotSchema = new mongoose.Schema({
   flow: String,
   hardPart: String,
   demoScript: String,
-  techItems: [{ name: String, price: Number, need: String }],
+  techItems: [{ name: String, price: Number, need: String }],   // recommended tech (informational)
+  requiredCategories: [{ type: String, trim: true }],            // pack categories the winner must buy
+  contents: [{ type: String, trim: true }],                       // auction extras: what the winner gets
+  accessUrl: { type: String, trim: true, default: '' },           // auction extras: revealed to winner
+  accessInstructions: { type: String, trim: true, default: '' },
   included: String,
   status: { type: String, enum: ['open', 'closed'], default: 'open', index: true },
   currentLeaderTeam: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null, index: true },

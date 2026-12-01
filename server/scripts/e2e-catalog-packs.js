@@ -1,0 +1,130 @@
+'use strict';
+// End-to-end check of catalog import (CSV/XLSX) and the pack store (required categories), against the real
+// server and a throwaway in-memory MongoDB. Never touches the database in .env.
+// Run: npm run test:e2e
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
+
+const ROOT = path.resolve(__dirname, '../..');
+const PORT = 19000 + Math.floor(Math.random() * 900);
+const BASE = `http://localhost:${PORT}`;
+const ADMIN = { email: 'admin@e2e.local', password: crypto.randomBytes(10).toString('hex') };
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  → ${detail}`}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function api(p, { token, method = 'GET', body, form } = {}) {
+  const res = await fetch(BASE + p, { method, headers: { Origin: BASE, ...(form ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form || (body ? JSON.stringify(body) : undefined) });
+  const type = res.headers.get('content-type') || '';
+  const data = type.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer());
+  return { status: res.status, data };
+}
+const upload = (token, batchId, buffer, name) => { const form = new FormData(); form.append('file', new Blob([buffer]), name); return api(`/api/admin/batches/${batchId}/catalog/import/preview`, { token, method: 'POST', form }); };
+
+async function main() {
+  const repl = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, MONGODB_URI: repl.getUri('tsw_e2e'), PORT: String(PORT), JWT_SECRET: crypto.randomBytes(32).toString('hex'), ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, NODE_ENV: 'production', CLIENT_ORIGIN: BASE } });
+  const errors = []; server.stderr.on('data', d => errors.push(String(d)));
+  try {
+    for (let i = 0; i < 60; i++) { try { await fetch(`${BASE}/api/health`); break; } catch { await sleep(500); } }
+    const T = (await api('/api/auth/login', { method: 'POST', body: ADMIN })).data.token;
+    const batch = (await api('/api/admin/batches', { token: T, method: 'POST', body: { name: 'E2E', code: 'E2E', startingCredits: 100 } })).data.batch;
+    await api(`/api/admin/batches/${batch._id}`, { token: T, method: 'PATCH', body: { status: 'active' } });
+    const B = batch._id;
+
+    // ---- Import ----
+    const xlsx = await api(`/api/admin/batches/${B}/catalog/template?format=xlsx`, { token: T });
+    check('Excel template downloads with admin token', xlsx.status === 200 && xlsx.data.length > 5000, xlsx.status);
+    check('Template download is refused without login', (await api(`/api/admin/batches/${B}/catalog/template?format=xlsx`)).status === 401);
+    let pre = await upload(T, B, xlsx.data, 'catalog.xlsx');
+    const sum = pre.data.summary || {};
+    check('New batch comes with the default store; Excel preview updates its 27 packs + adds 8 problem statements, 5 extras', pre.status === 200 && sum.problems?.create === 8 && sum.packs?.update === 27 && sum.tech?.create === 5 && pre.data.invalidRows === 0, JSON.stringify(pre.data.summary || pre.data));
+    let done = await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } });
+    check('Import confirmed', done.status === 201 && done.data.packsUpdated === 27 && done.data.problemsCreated === 8 && done.data.techCreated === 5, JSON.stringify(done.data));
+    const lots = (await api(`/api/admin/batches/${B}/lots`, { token: T })).data.lots;
+    const civic = lots.find(l => l.problemStatementId === 'CIVICFIX');
+    check('CivicFix needs 5 categories and reserves the cheapest way to cover them (38 TC)', civic?.requiredCategories?.length === 5 && civic.minimumBuy === 38, JSON.stringify({ req: civic?.requiredCategories, min: civic?.minimumBuy }));
+    let overview = (await api(`/api/admin/batches/${B}/packs`, { token: T })).data;
+    check('Admin store lists packs by category', overview.totalPacks === 27 && overview.categories.some(c => c.name === 'Database' && c.packs.length === 4), JSON.stringify(overview.categories?.map(c => c.name)));
+    const packsCsv = (await api(`/api/admin/batches/${B}/catalog/template?format=csv&kind=packs`, { token: T })).data.toString().split('\n').map(line => line.startsWith('Database,Supabase Pack,') ? line.replace(/,,yes,supabase,/, ',1,yes,supabase,') : line).join('\n');
+    pre = await upload(T, B, Buffer.from(packsCsv), 'packs.csv');
+    check('Re-importing the packs CSV updates (stock limit on Supabase)', pre.status === 200 && pre.data.summary.packs.update === 27 && pre.data.invalidRows === 0, JSON.stringify(pre.data.summary || pre.data));
+    await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } });
+    const badCsv = 'problemStatementId,title,description,openingBid,requiredCategories,minimumBuy\nPS-Q,Quantum app,x,20,Tech stack|Quantum,\nPS-R,Cheap reserve,x,20,Tech stack|Database,5\n';
+    pre = await upload(T, B, Buffer.from(badCsv), 'bad.csv');
+    const rowErrors = (pre.data.rows || []).filter(r => !r.valid).flatMap(r => r.errors).join(' | ');
+    check('Unknown categories and too-small reserves are reported per row', pre.data.invalidRows === 2 && /No pack available in required category: Quantum/.test(rowErrors) && /must cover the cheapest required packs \(18 TC/.test(rowErrors), rowErrors);
+    check('Import with errors cannot be confirmed', (await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } })).status === 400);
+
+    // ---- Teams win problem statements ----
+    const reg = async (i) => (await api('/api/auth/register-team', { method: 'POST', body: { name: `Lead ${i}`, email: `lead${i}@e2e.local`, password: 'password123', teamName: `Team ${i}`, batchCode: 'E2E' } })).data;
+    const [A, Bt, C] = [await reg('A'), await reg('B'), await reg('C')];
+    const member = (await api('/api/auth/join-team', { method: 'POST', body: { name: 'Member', email: 'm@e2e.local', password: 'password123', inviteCode: A.team.inviteCode } })).data;
+    const ps = id => lots.find(l => l.problemStatementId === id);
+    const win = async (team, lot, amount) => { await api(`/api/lots/${lot._id}/bid`, { token: team.token, method: 'POST', body: { amount } }); return api(`/api/admin/batches/${B}/lots/${lot._id}/close`, { token: T, method: 'POST', body: {} }); };
+    await win(A, ps('CIVICFIX'), 30);
+    await win(Bt, ps('SKILLSWAP'), 20);
+    await win(C, ps('TRUSTCERT'), 25);
+    let meA = (await api('/api/auth/me', { token: A.token })).data.team;
+    check('Winning team is told which categories it still needs', meA.packsMissing.length === 5 && meA.available === 100 - 30 - 38, JSON.stringify({ missing: meA.packsMissing, available: meA.available }));
+    let startRes = await api(`/api/admin/batches/${B}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 30 } });
+    check('Build sprint is blocked while required packs are missing', startRes.status === 409 && startRes.data.needsOverride === 'packs' && /Team A \(Tech stack/.test(startRes.data.message), JSON.stringify(startRes.data));
+
+    // ---- Store ----
+    let store = (await api('/api/team/packs', { token: member.token })).data.store;
+    const findPack = name => store.categories.flatMap(c => c.packs).find(p => p.name === name);
+    check('Store shows required categories first, contents visible, access hidden', store.categories.slice(0, 5).every(c => c.required) && findPack('Supabase Pack').contents.length > 0 && findPack('Supabase Pack').access === null, JSON.stringify(store.categories.map(c => `${c.name}:${c.required}`)));
+    const buy = (team, name) => api(`/api/team/packs/${findPack(name).id}/buy`, { token: team.token, method: 'POST', body: {} });
+    check('Members cannot buy', (await buy(member, 'MERN Stack Pack')).status === 403);
+    check('Extra (non-required) pack can be bought with spare credits', (await buy(A, 'LLM API Credits Pack')).status === 201);
+    const deadEnd = await buy(A, 'Embeddings + Vector Search Pack');
+    check('Dead-end guard: cannot spend credits needed for required categories', deadEnd.status === 400 && /still need at least 38 TC/.test(deadEnd.data.message), JSON.stringify(deadEnd.data));
+    for (const name of ['MERN Stack Pack', 'Supabase Pack', 'ImageKit Pack', 'Clerk Auth Pack', 'Leaflet + Geospatial Pack']) {
+      const r = await buy(A, name); if (r.status !== 201) check(`Buy ${name}`, false, JSON.stringify(r.data));
+    }
+    meA = (await api('/api/auth/me', { token: A.token })).data.team;
+    check('All 5 categories covered: reserve released, wallet correct', meA.packsMissing.length === 0 && meA.projectReserve === 0 && meA.spent === 30 + 20 + 39 && meA.available === 11, JSON.stringify({ missing: meA.packsMissing, reserve: meA.projectReserve, spent: meA.spent, available: meA.available }));
+    check('Same pack cannot be bought twice', (await buy(A, 'MERN Stack Pack')).status === 409);
+    store = (await api('/api/team/packs', { token: member.token })).data.store;
+    check('Access details unlock for bought packs only (whole team sees them)', findPack('Supabase Pack').access?.instructions?.length > 0 && findPack('MongoDB Atlas Pack').access === null, JSON.stringify(findPack('Supabase Pack').access));
+    const soldOut = await buy(Bt, 'Supabase Pack');
+    check('Stock limit: Supabase (stock 1) is sold out for the next team', soldOut.status === 409 && /sold out/.test(soldOut.data.message), JSON.stringify(soldOut.data));
+    check('Team B buys MongoDB instead', (await buy(Bt, 'MongoDB Atlas Pack')).status === 201);
+
+    // ---- Reopen refunds packs and restores stock ----
+    await buy(C, 'Django + React Pack');
+    await api(`/api/admin/batches/${B}/lots/${ps('TRUSTCERT')._id}/reopen`, { token: T, method: 'POST', body: {} });
+    const meC = (await api('/api/auth/me', { token: C.token })).data.team;
+    overview = (await api(`/api/admin/batches/${B}/packs`, { token: T })).data;
+    const django = overview.categories.flatMap(c => c.packs).find(p => p.name === 'Django + React Pack');
+    check('Reopening a won problem statement refunds its packs and restores stock', meC.spent === 0 && !meC.projectLot && django.sold === 0, JSON.stringify({ spent: meC.spent, djangoSold: django.sold }));
+    await api(`/api/admin/batches/${B}/lots/${ps('TRUSTCERT')._id}/close`, { token: T, method: 'POST', body: {} });
+
+    // ---- Auto-buy and start ----
+    startRes = await api(`/api/admin/batches/${B}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 30, autoBuyPacks: true } });
+    const progress = (await api(`/api/admin/batches/${B}/build-sprint`, { token: T })).data;
+    check('Auto-buy fills every missing category with the cheapest pack, then the sprint starts', startRes.status === 200 && progress.batch.phase === 'build_sprint' && progress.teams.filter(t => t.packs).every(t => !t.packs.missing.length) && progress.teams.find(t => t.name === 'Team B').packs.names.some(n => /\(auto\)/.test(n)), `${startRes.status} ${JSON.stringify(startRes.data).slice(0, 300)}`);
+
+    // ---- Submission: build with what you bought ----
+    const finalBody = { projectName: 'CivicFix by A', projectDescription: 'Built it', githubUrl: 'https://github.com/example/a' };
+    const noConfirm = await api('/api/submissions/mine/finalize', { token: A.token, method: 'POST', body: finalBody });
+    check('Final submission needs the "built with our packs" confirmation', noConfirm.status === 400 && /packs your team bought/.test(noConfirm.data.message), JSON.stringify(noConfirm.data));
+    const finalRes = await api('/api/submissions/mine/finalize', { token: A.token, method: 'POST', body: { ...finalBody, packsConfirmed: true } });
+    check('Submission records the packs used for judges', finalRes.status === 201 && finalRes.data.submission.packsUsed.length === 6 && finalRes.data.submission.packsConfirmed === true, JSON.stringify(finalRes.data.submission?.packsUsed));
+
+    // ---- Reset ----
+    await api(`/api/admin/batches/${B}/build-sprint/end`, { token: T, method: 'POST', body: {} });
+    check('Reset is refused once a final submission is locked', (await api(`/api/admin/batches/${B}/auction/reset`, { token: T, method: 'POST', body: {} })).status === 409);
+    check('No server errors logged', !errors.some(line => line.includes('[error]')), errors.join('').slice(0, 400));
+  } finally {
+    server.kill();
+    await repl.stop();
+  }
+  const failed = results.filter(r => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch(error => { console.error(error); process.exit(1); });

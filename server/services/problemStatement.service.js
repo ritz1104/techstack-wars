@@ -45,9 +45,10 @@ async function update(batchId, lotId, changes) {
   const current = lot.toObject();
   const merged = { ...current, ...changes, problemStatementId: lot.problemStatementId };
   if (Array.isArray(merged.techItems)) merged.techItems = merged.techItems.map(item => `${item.name}:${item.price}:${item.need || 'Must'}`).join('|');
-  for (const key of ['users', 'mvp']) if (Array.isArray(merged[key])) merged[key] = merged[key].join('|');
-  const row = catalog.normalizeProblem(merged, 1);
-  if (row.errors.length) throw new ApiError(400, row.errors.join(' '));
+  for (const key of ['users', 'mvp', 'requiredCategories']) if (Array.isArray(merged[key])) merged[key] = merged[key].join('|');
+  if (changes.requiredCategories !== undefined && changes.minimumBuy === undefined) merged.minimumBuy = ''; // recompute the reserve
+  const [row] = await catalog.validate(lot.batch, [catalog.normalizeProblem(merged, 1)]);
+  if (!row.valid) throw new ApiError(400, row.errors.filter(e => !/already has bids/.test(e)).join(' ') || 'Invalid problem statement.');
   Object.assign(lot, row.data);
   return lot.save();
 }

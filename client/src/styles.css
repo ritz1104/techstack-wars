@@ -82,3 +82,26 @@
 .tech-pack-card .tech-items-list button{white-space:nowrap}
 .live-banner-warn{border-color:var(--red);background:rgba(255,124,104,.08)}
 .live-banner-warn strong,.live-banner-warn .live-banner-cta{color:var(--red)!important}
+
+/* ---- Pack store ---- */
+.pack-category{margin-top:18px}
+.pack-category-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.pack-category-head h4{margin:0;font-size:16px}
+.pack-badge{font:600 10px var(--mono);letter-spacing:.08em;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase}
+.pack-badge-req{border-color:rgba(255,124,104,.6);color:var(--red)}
+.pack-badge-ok{border-color:rgba(216,255,69,.6);color:var(--lime)}
+.pack-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.pack-card{display:flex;flex-direction:column;gap:8px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel-2)}
+.pack-card p{margin:0;font-size:13px;line-height:1.45}
+.pack-card .build-h4{margin:4px 0 0}
+.pack-owned{border-color:rgba(216,255,69,.55);background:rgba(216,255,69,.05)}
+.pack-card-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.pack-price{font:600 14px var(--mono);color:var(--lime);white-space:nowrap}
+.pack-contents{margin:0;padding-left:18px;color:var(--soft);font-size:13px;line-height:1.5}
+.pack-card-foot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;gap:8px}
+.pack-card-foot button{margin-left:auto}
+.pack-access{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin-top:auto;padding-top:8px;border-top:1px dashed rgba(216,255,69,.35)}
+.pack-access-text{color:#f0f0e8;font-size:13px;white-space:pre-wrap;margin:0}
+.pack-confirm{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid rgba(216,255,69,.4);border-radius:10px;color:var(--soft);line-height:1.45}
+.pack-confirm input{accent-color:var(--lime);margin-top:3px;flex:none}
+.grow-input{flex:1;min-width:200px}

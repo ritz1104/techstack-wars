@@ -8,9 +8,9 @@ async function preview(req, res) {
 }
 async function confirm(req, res) { res.status(201).json(await catalog.confirm(req.params.batchId, req.body?.token)); }
 async function template(req, res) {
-  const kind = req.query.kind === 'tech' ? 'tech' : 'problems';
+  const kind = ['tech', 'packs'].includes(req.query.kind) ? req.query.kind : 'problems';
   if (req.query.format === 'csv') {
-    const name = kind === 'tech' ? 'tech-and-resources-template.csv' : 'problem-statements-template.csv';
+    const name = { tech: 'auction-extras-template.csv', packs: 'packs-template.csv', problems: 'problem-statements-template.csv' }[kind];
     return res.type('text/csv').set('Content-Disposition', `attachment; filename="${name}"`).send(catalog.csvTemplate(kind));
   }
   const buffer = await catalog.xlsxTemplate();

@@ -240,7 +240,7 @@ async function main() {
     if (notClosed) sprintChecks.push(`${notClosed} students did not see the sprint auto-close`);
     try { await api('draft', '/api/submissions/mine/draft', { token: leaders[0].token, method: 'PUT', body: { projectName: 'late edit' } }); sprintChecks.push('Draft accepted after the sprint closed'); } catch (e) { if (e.status !== 400) sprintChecks.push(`Late draft: expected 400, got ${e.status}`); }
     const half = leaders.slice(0, Math.ceil(leaders.length / 2));
-    await Promise.all(half.map((b, i) => api('finalize', '/api/submissions/mine/finalize', { token: b.token, method: 'POST', body: { projectName: `Project ${i}`, projectDescription: 'Final', githubUrl: `https://github.com/example/team-${i}` } }).catch(e => sprintChecks.push(`Finalize in grace period failed: ${e.message}`))));
+    await Promise.all(half.map((b, i) => api('finalize', '/api/submissions/mine/finalize', { token: b.token, method: 'POST', body: { projectName: `Project ${i}`, projectDescription: 'Final', githubUrl: `https://github.com/example/team-${i}`, packsConfirmed: true } }).catch(e => sprintChecks.push(`Finalize in grace period failed: ${e.message}`))));
     await monitor.db.collection('batches').updateOne({ _id: oid }, { $set: { submissionDeadline: new Date(Date.now() - 1000) } });
     try { await api('finalize', '/api/submissions/mine/finalize', { token: leaders.at(-1).token, method: 'POST', body: { projectName: 'p', projectDescription: 'd', githubUrl: 'https://github.com/example/late' } }); sprintChecks.push('Final submission accepted after the deadline'); } catch (e) { if (e.status !== 400) sprintChecks.push(`Late finalize: expected 400, got ${e.status}`); }
     await api('admin', `${sprintUrl}/extend`, { token: T, method: 'POST', body: { minutes: 15 } });
@@ -267,10 +267,15 @@ async function main() {
       const userCount = await db.collection('users').countDocuments({ team: team._id });
       if (team.name !== 'Late Team' && team.members.length !== 1 + MEMBERS_PER_TEAM || userCount !== team.members.length) problems.push(`${team.name}: ${team.members.length} members listed, ${userCount} users`);
       const won = timed.filter(a => a.state === 'sold' && String(a.winningTeam) === String(team._id));
-      const pack = await db.collection('techpacks').findOne({ team: team._id });
-      const spent = won.reduce((s, a) => s + a.winningBid, 0) + (pack?.totalSpent || 0);
-      if (spent !== team.spent) problems.push(`${team.name}: spent ${team.spent} but winning bids + tech pack total ${spent}`);
-      if (won.length && !pack?.requiredPurchasedAt) problems.push(`${team.name}: won a problem statement but has no required tech pack`);
+      const bought = await db.collection('packpurchases').find({ team: team._id }).toArray();
+      const spent = won.reduce((s, a) => s + a.winningBid, 0) + bought.reduce((s, p) => s + p.price, 0);
+      if (spent !== team.spent) problems.push(`${team.name}: spent ${team.spent} but winning bids + packs total ${spent}`);
+      if (won.length) {
+        const have = new Set(bought.map(p => p.category));
+        const lot = await db.collection('auctionlots').findOne({ _id: won[0].lot });
+        const missing = (lot.requiredCategories || []).filter(c => !have.has(c));
+        if (missing.length) problems.push(`${team.name}: won a problem statement but is missing packs for ${missing.join(', ')}`);
+      }
       if (team.startingCredits - team.spent - team.projectReserve < 0) problems.push(`${team.name}: negative balance`);
       if (won.length && String(team.projectLot) !== String(won[0].lot)) problems.push(`${team.name}: projectLot mismatch`);
     }

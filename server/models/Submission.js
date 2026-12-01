@@ -22,6 +22,8 @@ const submissionSchema = new mongoose.Schema({
   techStack: [{ type: String, trim: true, maxlength: 80 }],
   knownLimitations: { type: String, trim: true, maxlength: 3000, default: '' },
   aiUsageDisclosure: { type: String, trim: true, maxlength: 2000, default: '' },
+  packsUsed: [{ name: String, category: String }],  // snapshot of purchased packs at final submission
+  packsConfirmed: { type: Boolean, default: false },
   status: { type: String, enum: ['draft', 'submitted', 'late', 'under_review', 'evaluated'], default: 'draft', index: true },
   finalSubmittedAt: Date,
   revisions: { type: [revisionSchema], default: [] }

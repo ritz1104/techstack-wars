@@ -59,11 +59,16 @@ async function finalize(userId, data) {
   if (!lot) throw new ApiError(400, 'Your team does not have an official problem statement allocation.');
   const submission = await Submission.findOne({ batch: batch._id, team: team._id });
   if (submission?.finalSubmittedAt) throw new ApiError(409, 'Your final submission is already locked.');
+  // Teams build with the packs they bought: the lead confirms it, and the packs are recorded for judges.
+  const { PackPurchase } = require('../models');
+  const packs = await PackPurchase.find({ team: team._id }).select('name category');
+  if (packs.length && data.packsConfirmed !== true) throw new ApiError(400, 'Confirm that your project is built with the packs your team bought.');
+  const packsUsed = packs.map(p => ({ name: p.name, category: p.category }));
   const now = new Date();
   const status = batch.submissionDeadline && now > batch.submissionDeadline ? 'late' : 'submitted';
   const result = await Submission.findOneAndUpdate(
     { batch: batch._id, team: team._id, finalSubmittedAt: null },
-    { $set: { ...values, problemStatement: lot._id, status, finalSubmittedAt: now }, $push: { revisions: { version: (submission?.revisions.length || 0) + 1, snapshot: values, savedAt: now, finalized: true } } },
+    { $set: { ...values, problemStatement: lot._id, status, finalSubmittedAt: now, packsUsed, packsConfirmed: packs.length > 0 }, $push: { revisions: { version: (submission?.revisions.length || 0) + 1, snapshot: values, savedAt: now, finalized: true } } },
     { new: true, upsert: true, runValidators: true }
   );
   return result;

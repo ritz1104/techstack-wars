@@ -61,7 +61,10 @@ async function create({ name, code, status, startingCredits, description, create
   if (!name || !normalized) throw new ApiError(400, 'Batch name and code are required.');
   if (status && !Object.values(statuses).includes(status)) throw new ApiError(400, 'Invalid batch status.');
   try {
-    return await Batch.create({ name: String(name).trim(), code: normalized, status: status || statuses.DRAFT, startingCredits: credits, description: String(description || '').trim(), createdBy, ...lifecycle });
+    const batch = await Batch.create({ name: String(name).trim(), code: normalized, status: status || statuses.DRAFT, startingCredits: credits, description: String(description || '').trim(), createdBy, ...lifecycle });
+    // Every batch starts with the default pack store; edit or hide packs via the catalog import.
+    await require('./packStore.service').loadDefaults(batch._id);
+    return batch;
   } catch (error) {
     if (error.code === 11000) throw new ApiError(409, 'That batch code is already in use.');
     throw error;
@@ -115,7 +118,7 @@ async function summary(id) {
 // members and the auction configuration (order, duration, increment) are kept.
 // Refused once any team has locked a final submission, so real work is never erased.
 async function reset(id) {
-  const { TimedAuction, AuctionSequence, Resource, ResourceAllocation, Submission, TechPack } = require('../models');
+  const { TimedAuction, AuctionSequence, Resource, ResourceAllocation, Submission, PackPurchase, Pack } = require('../models');
   const batch = await getById(id);
   const locked = await Submission.countDocuments({ batch: batch._id, finalSubmittedAt: { $ne: null } });
   if (locked) throw new ApiError(409, `${locked} team(s) have already locked a final submission, so this batch can no longer be reset.`);
@@ -128,7 +131,8 @@ async function reset(id) {
         TimedAuction.deleteMany({ batch: batch._id }, { session }),
         ResourceAllocation.deleteMany({ batch: batch._id }, { session }),
         Submission.deleteMany({ batch: batch._id }, { session }),
-        TechPack.deleteMany({ batch: batch._id }, { session })
+        PackPurchase.deleteMany({ batch: batch._id }, { session }),
+        Pack.updateMany({ batch: batch._id }, { $set: { sold: 0 } }, { session })
       ]);
       await AuctionLot.updateMany({ batch: batch._id }, { $set: { currentBid: 0, currentLeaderTeam: null, currentLeaderUser: null, winningTeam: null, winningBid: 0, status: 'open' } }, { session });
       await Team.updateMany({ batch: batch._id }, { $set: { spent: 0, projectLot: null, projectReserve: 0 } }, { session });
