@@ -7,11 +7,12 @@
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "nodemon",
     "dev:client": "npm --prefix client run dev",
-    "build": "npm --prefix client install && npm --prefix client run build",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
     "test": "node --test server/tests/*.test.js",
     "start": "node server/index.js",
     "migrate:batches": "node server/scripts/migrate-batches.js",
-    "loadtest": "node server/scripts/load-test.js"
+    "loadtest": "node server/scripts/load-test.js",
+    "postinstall": "node server/scripts/ensure-client-build.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

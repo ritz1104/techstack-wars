@@ -7,7 +7,7 @@ services:
     plan: starter
     # Keep exactly ONE instance: the auction clock and the Socket.IO broadcasts run in-process.
     numInstances: 1
-    buildCommand: npm install && npm --prefix client install && npm --prefix client run build
+    buildCommand: npm install && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

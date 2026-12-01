@@ -185,7 +185,7 @@ This repository is designed for a single Render **Web Service** serving the buil
 2. In Render, create **New → Web Service** and connect the repository.
 3. Use these settings:
    - **Runtime:** Node
-   - **Build command:** `npm install && npm --prefix client install && npm --prefix client run build`
+   - **Build command:** `npm install && npm run build` (a plain `npm install` also works on Render: a postinstall step builds the frontend when the `RENDER` env var is present)
    - **Start command:** `npm start`
 4. Add environment variables in Render:
    - `MONGODB_URI`: MongoDB Atlas connection string

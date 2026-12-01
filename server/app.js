@@ -1,6 +1,8 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
+const logger = require('./utils/logger');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -33,10 +35,16 @@ function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.get('/api/health', (req, res) => res.json({ ok: true, app: 'TechStack Wars', time: new Date().toISOString(), liveClients: realtime.connectedClients() }));
   app.use('/api', broadcastWrites, routes);
-  app.use(express.static(path.join(__dirname, '../client/dist'), { maxAge: '1h', index: false }));
+  const dist = path.join(__dirname, '../client/dist');
+  const indexHtml = path.join(dist, 'index.html');
+  if (!fs.existsSync(indexHtml)) logger.error(`Frontend not built: ${indexHtml} is missing. Set the build command to "npm install && npm run build".`);
+  app.use(express.static(dist, { maxAge: '1h', index: false }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) return next();
-    res.sendFile(path.join(__dirname, '../client/dist/index.html'));
+    if (!fs.existsSync(indexHtml)) {
+      return res.status(503).type('text/plain').send('TechStack Wars API is running, but the frontend has not been built.\nOn Render set Build Command to: npm install && npm run build  — then redeploy.');
+    }
+    res.sendFile(indexHtml);
   });
   app.use(notFound);
   app.use(errorMiddleware);
