@@ -109,20 +109,49 @@ async function summary(id) {
   return { batch, teams, lots, bids, openLots, closedLots };
 }
 
+// Puts a batch back to a clean pre-auction state so the auction can be run again:
+// bids, lot results, wallets, timed auctions, the problem-auction sequence, resource
+// allocations, the build sprint clock and draft submissions. Problem statements, teams,
+// members and the auction configuration (order, duration, increment) are kept.
+// Refused once any team has locked a final submission, so real work is never erased.
 async function reset(id) {
+  const { TimedAuction, AuctionSequence, Resource, ResourceAllocation, Submission } = require('../models');
   const batch = await getById(id);
+  const locked = await Submission.countDocuments({ batch: batch._id, finalSubmittedAt: { $ne: null } });
+  if (locked) throw new ApiError(409, `${locked} team(s) have already locked a final submission, so this batch can no longer be reset.`);
   const session = await mongoose.startSession();
+  let summary;
   try {
     await session.withTransaction(async () => {
-      const teams = await Team.find({ batch: batch._id }).select('_id').session(session);
-      const teamIds = teams.map(team => team._id);
-      await Bid.deleteMany({ batch: batch._id }, { session });
+      const [bids, auctions, allocations, drafts] = await Promise.all([
+        Bid.deleteMany({ batch: batch._id }, { session }),
+        TimedAuction.deleteMany({ batch: batch._id }, { session }),
+        ResourceAllocation.deleteMany({ batch: batch._id }, { session }),
+        Submission.deleteMany({ batch: batch._id }, { session })
+      ]);
       await AuctionLot.updateMany({ batch: batch._id }, { $set: { currentBid: 0, currentLeaderTeam: null, currentLeaderUser: null, winningTeam: null, winningBid: 0, status: 'open' } }, { session });
       await Team.updateMany({ batch: batch._id }, { $set: { spent: 0, projectLot: null, projectReserve: 0 } }, { session });
+      await Resource.updateMany({ batch: batch._id }, { $set: { allocatedQuantity: 0 } }, { session });
+      await Resource.updateMany({ batch: batch._id, availabilityStatus: 'exhausted' }, { $set: { availabilityStatus: 'available' } }, { session });
+      const sequence = await AuctionSequence.findOne({ batch: batch._id }).session(session);
+      if (sequence) {
+        // Drop lots that were appended for "retry unsold", keeping the admin's original order.
+        const seen = new Set();
+        const lotOrder = sequence.lotOrder.filter(lotId => !seen.has(String(lotId)) && seen.add(String(lotId)));
+        await AuctionSequence.updateOne({ _id: sequence._id }, {
+          $set: { status: 'draft', lotOrder, requeuedLots: [], currentIndex: -1, currentAuction: null, nextStartAt: null, completedResults: [] },
+          $unset: { startedAt: 1, completedAt: 1, cancelledAt: 1, pausedAt: 1 }
+        }, { session });
+      }
+      const updates = { $unset: { buildSprintStartsAt: 1, buildSprintDeadline: 1, submissionDeadline: 1 } };
+      if (!['registration', 'registration_closed', 'problem_auction', 'resource_auction'].includes(batch.phase)) updates.$set = { phase: 'problem_auction' };
+      await Batch.updateOne({ _id: batch._id }, updates, { session });
+      summary = { bids: bids.deletedCount, auctions: auctions.deletedCount, allocations: allocations.deletedCount, drafts: drafts.deletedCount, sequenceReset: Boolean(sequence) };
     });
   } finally {
     await session.endSession();
   }
+  return summary;
 }
 
 module.exports = { normalizeCode, normalizeStartingCredits, getDefaultBatch, migrateLegacyData, getById, list, create, update, summary, reset };

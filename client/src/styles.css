@@ -45,3 +45,22 @@
 .batch-share-note{color:var(--soft);margin:12px 0 0;font-size:14px}
 .batch-share-note strong{color:var(--lime)}
 @media (max-width:640px){.live-timer{align-items:flex-start}.live-bid-controls{align-items:stretch;width:100%}.quick-bids{justify-content:flex-start}.live-stage{padding:18px}}
+
+/* ---- Build sprint ---- */
+.build-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;margin-bottom:18px}
+.build-panel{padding:22px}
+.build-panel h3{margin:6px 0 10px}
+.build-h4{font:500 11px var(--mono);letter-spacing:.1em;color:var(--muted);margin:18px 0 8px}
+.build-checklist{list-style:none;padding:0;margin:0 0 12px;display:flex;flex-direction:column;gap:8px}
+.build-checklist label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;color:var(--soft);line-height:1.45}
+.build-checklist input{accent-color:var(--lime);margin-top:3px;flex:none}
+.build-done label{border-color:rgba(216,255,69,.45);color:#f0f0e8}
+.build-done span{text-decoration:line-through;text-decoration-color:var(--lime)}
+.submission-readonly{display:flex;flex-direction:column;gap:8px}
+.submission-readonly div{display:grid;grid-template-columns:110px 1fr;gap:12px;align-items:center}
+.submission-readonly span{font:500 11px var(--mono);letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+.submission-readonly a{color:var(--lime);word-break:break-all}
+.inline-label{display:flex;align-items:center;gap:6px;font:500 11px var(--mono);color:var(--muted)}
+.inline-label input{width:80px}
+.admin-lot-bid a{color:var(--lime);margin-right:8px}
+.live-timer small{margin-top:4px}

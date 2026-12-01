@@ -32,6 +32,7 @@ async function getTeam(userId) {
 async function saveDraft(userId, data) {
   const team = await getTeam(userId);
   if (!team.batch || team.batch.phase !== 'build_sprint') throw new ApiError(400, 'Drafts are only available during the build sprint.');
+  if (team.batch.buildSprintDeadline && new Date() > team.batch.buildSprintDeadline) throw new ApiError(400, 'The build sprint has ended. Submit your final links before the submission deadline.');
   const lot = await AuctionLot.findOne({ _id: team.projectLot, batch: team.batch._id, type: 'project', winningTeam: team._id });
   if (!lot) throw new ApiError(400, 'Your team does not have an official problem statement allocation.');
   const values = snapshot(data);

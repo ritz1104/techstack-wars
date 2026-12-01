@@ -48,7 +48,9 @@ class Browser {
         api('problemAuction', `/api/batches/${b}/problem-auction`, { token: this.token })
       ]);
       if (this.role === 'leader') await api('submission', '/api/submissions/mine', { token: this.token }).catch(() => {});
-      this.view = { me, seq };
+      const phase = me.team?.batch?.phase;
+      const ws = this.role === 'admin' || ['registration', 'registration_closed', 'problem_auction', 'resource_auction'].includes(phase) ? (this.view?.ws && phase ? { ...this.view.ws, batch: { ...this.view.ws.batch, phase } } : null) : await api('workspace', '/api/team/workspace', { token: this.token });
+      this.view = { me, seq, ws };
       const lot = seq.sequence?.currentAuction?.lot;
       const now = Date.now();
       for (const bid of latestBids) {
@@ -117,50 +119,153 @@ async function main() {
     await Promise.all(browsers.filter(b => b.role !== 'admin').map(b => b.refresh()));
 
     // Sequential auction
-    await api('admin', `/api/batches/${batch._id}/problem-auction/configure`, { token: T, method: 'POST', body: { durationSeconds: DURATION, transitionDelaySeconds: 3, startingBid: 10, minimumIncrement: 5 } });
-    const startAt = Date.now();
-    await api('admin', `/api/batches/${batch._id}/problem-auction/start`, { token: T, method: 'POST', body: {} });
-    console.log(`Auction started: ${LOTS} problem statements x ${DURATION}s`);
-
-    let done = false;
-    const bidders = browsers.filter(b => b.role === 'leader').map(async b => {
-      while (!done) {
-        await sleep(400 + Math.random() * 2000);
-        const seq = b.view?.seq?.sequence; const auction = seq?.currentAuction; const lot = auction?.lot;
-        if (!lot || auction.state !== 'active') continue;
-        const myId = String(b.view.me.team.id);
-        if (!auction.eligibleTeams.some(id => String(id) === myId)) continue;
-        if (String(lot.currentLeaderTeam?._id || '') === myId) continue;
-        const next = (lot.currentBid ? lot.currentBid + 5 : 10) + (Math.random() < 0.3 ? 5 : 0);
-        if (next + lot.minimumBuy > b.view.me.team.available + 0 || next > 40 + Math.random() * 30) continue;
-        try {
-          await api('BID', `/api/lots/${lot._id}/bid`, { token: b.token, method: 'POST', body: { amount: next } });
-          stats.bids.ok++; latestBids.push({ lot: String(lot._id), amount: next, t: Date.now() });
-          b.refresh();
-        } catch (e) { const k = `${e.status} ${String(e.message).slice(0, 50)}`; stats.bids.rejected[k] = (stats.bids.rejected[k] || 0) + 1; }
-      }
-    });
-    while (true) {
-      await sleep(2000);
-      const s = await api('admin', `/api/batches/${batch._id}/problem-auction`, { token: T });
-      process.stdout.write(`\r  status=${s.sequence.status} lot ${s.sequence.currentIndex + 1}/${LOTS} done=${s.sequence.completedResults.length} bids=${stats.bids.ok}   `);
-      if (['completed', 'cancelled'].includes(s.sequence.status) || Date.now() - startAt > LOTS * (DURATION + 15) * 1000) break;
+    const sprintChecks = [];
+    const oid = new mongoose.Types.ObjectId(batch._id);
+    const resetChecks = sprintChecks; // reported together
+    async function cleanState(label) {
+      const db = monitor.db;
+      const [bidCount, auctions, dirtyLots, dirtyTeams, seq] = await Promise.all([
+        db.collection('bids').countDocuments({ batch: oid }),
+        db.collection('timedauctions').countDocuments({ batch: oid }),
+        db.collection('auctionlots').countDocuments({ batch: oid, $or: [{ status: 'closed' }, { currentBid: { $ne: 0 } }, { winningTeam: { $ne: null } }] }),
+        db.collection('teams').countDocuments({ batch: oid, $or: [{ spent: { $ne: 0 } }, { projectLot: { $ne: null } }] }),
+        db.collection('auctionsequences').findOne({ batch: oid })
+      ]);
+      const issues = [];
+      if (bidCount) issues.push(`${bidCount} bids left`);
+      if (auctions) issues.push(`${auctions} timed auctions left`);
+      if (dirtyLots) issues.push(`${dirtyLots} lots not reopened`);
+      if (dirtyTeams) issues.push(`${dirtyTeams} teams not restored`);
+      if (seq && (seq.status !== 'draft' || seq.completedResults.length || seq.currentAuction)) issues.push(`sequence is ${seq.status} with ${seq.completedResults.length} results`);
+      if (issues.length) resetChecks.push(`${label}: ${issues.join(', ')}`);
+      return !issues.length;
     }
-    done = true; await Promise.all(bidders); await sleep(1500);
+    const resetUrl = `/api/admin/batches/${batch._id}/auction/reset`;
+    await api('admin', `/api/batches/${batch._id}/problem-auction/configure`, { token: T, method: 'POST', body: { durationSeconds: 6, transitionDelaySeconds: 1, startingBid: 10, minimumIncrement: 5 } });
+
+    // Reset scenario 1: reset in the middle of a live lot that already has a bid.
+    console.log('Reset test: resetting in the middle of a live lot…');
+    await api('admin', `/api/batches/${batch._id}/problem-auction/start`, { token: T, method: 'POST', body: {} });
+    const live = await api('admin', `/api/batches/${batch._id}/problem-auction`, { token: T });
+    await api('BID', `/api/lots/${live.sequence.currentAuction.lot._id}/bid`, { token: browsers[1].token, method: 'POST', body: { amount: 10 } });
+    await api('admin', resetUrl, { token: T, method: 'POST', body: {} });
+    await sleep(9000); // longer than the 6s lot: the old timer must NOT award anything
+    await cleanState('Reset mid-auction');
+    await sleep(1500);
+    const sawDraft = browsers.filter(b => b.role !== 'admin' && b.view?.seq?.sequence?.status !== 'draft').length;
+    if (sawDraft) resetChecks.push(`${sawDraft} students still saw the old auction after reset`);
+
+    async function runAuction(duration, label) {
+      await api('admin', `/api/batches/${batch._id}/problem-auction/configure`, { token: T, method: 'POST', body: { durationSeconds: duration, transitionDelaySeconds: 3, startingBid: 10, minimumIncrement: 5 } });
+      await api('admin', `/api/batches/${batch._id}/problem-auction/start`, { token: T, method: 'POST', body: {} });
+      console.log(`${label}: ${LOTS} problem statements x ${duration}s`);
+      const started = Date.now();
+      let done = false;
+      const bidders = browsers.filter(b => b.role === 'leader').map(async b => {
+        while (!done) {
+          await sleep(400 + Math.random() * 2000);
+          const seq = b.view?.seq?.sequence; const auction = seq?.currentAuction; const lot = auction?.lot;
+          if (!lot || auction.state !== 'active') continue;
+          const myId = String(b.view.me.team.id);
+          if (!auction.eligibleTeams.some(id => String(id) === myId)) continue;
+          if (String(lot.currentLeaderTeam?._id || '') === myId) continue;
+          const next = (lot.currentBid ? lot.currentBid + 5 : 10) + (Math.random() < 0.3 ? 5 : 0);
+          if (next + lot.minimumBuy > b.view.me.team.available + 0 || next > 40 + Math.random() * 30) continue;
+          try {
+            await api('BID', `/api/lots/${lot._id}/bid`, { token: b.token, method: 'POST', body: { amount: next } });
+            stats.bids.ok++; latestBids.push({ lot: String(lot._id), amount: next, t: Date.now() });
+            b.refresh();
+          } catch (e) { const k = `${e.status} ${String(e.message).slice(0, 50)}`; stats.bids.rejected[k] = (stats.bids.rejected[k] || 0) + 1; }
+        }
+      });
+      while (true) {
+        await sleep(2000);
+        const s = await api('admin', `/api/batches/${batch._id}/problem-auction`, { token: T });
+        process.stdout.write(`\r  status=${s.sequence.status} lot ${s.sequence.currentIndex + 1}/${LOTS} done=${s.sequence.completedResults.length} bids=${stats.bids.ok}   `);
+        if (['completed', 'cancelled'].includes(s.sequence.status) || Date.now() - started > LOTS * (duration + 15) * 1000) break;
+      }
+      done = true; await Promise.all(bidders); await sleep(1500);
+      console.log('');
+      return Math.round((Date.now() - started) / 1000);
+    }
+
+    // Reset scenario 2: a full auction finishes, the admin resets, and runs it again.
+    await runAuction(Math.max(5, Math.round(DURATION / 2)), 'First auction (will be reset)');
+    try { await api('admin', `/api/admin/batches/${batch._id}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 60 } }); } catch {}
+    await sleep(1000);
+    console.log('Reset test: resetting a completed auction (with a running build sprint)…');
+    await api('admin', resetUrl, { token: T, method: 'POST', body: {} });
+    await cleanState('Reset after completed auction');
+    const phaseAfter = (await monitor.db.collection('batches').findOne({ _id: oid })).phase;
+    if (phaseAfter !== 'problem_auction') resetChecks.push(`Batch phase after reset is ${phaseAfter}, expected problem_auction`);
+    await sleep(2000);
+
+    latestBids.length = 0; stats.visibility.length = 0; // lots are reused after reset; measure the real auction only
+    const startAt = Date.now();
+    const auctionPromise = runAuction(DURATION, 'Auction after reset');
+    await sleep(500);
+    try { await api('admin', `/api/admin/batches/${batch._id}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 60 } }); sprintChecks.push('Sprint started while the auction was still running'); }
+    catch (e) { if (e.status !== 400) sprintChecks.push(`Unexpected ${e.status} starting sprint during auction`); }
+    await auctionPromise;
     const auctionSeconds = Math.round((Date.now() - startAt) / 1000);
-    console.log('');
+
+    // ---- Build sprint scenario ----
+    const sprintUrl = `/api/admin/batches/${batch._id}/build-sprint`;
+    console.log('Build sprint: starting…');
+    const late = await api('register', '/api/auth/register-team', { method: 'POST', body: { name: 'Late Lead', email: 'late@loadtest.local', password: 'password123', teamName: 'Late Team', batchCode: 'LOADTEST' } });
+    try { await api('admin', `${sprintUrl}/start`, { token: T, method: 'POST', body: { durationMinutes: 60, graceMinutes: 10 } }); sprintChecks.push('Sprint started without confirming the team that has no problem statement'); }
+    catch (e) { if (e.status !== 409 || !/Late Team/.test(e.message)) sprintChecks.push(`Expected 409 naming Late Team, got ${e.status} ${e.message}`); }
+    await api('admin', `${sprintUrl}/start`, { token: T, method: 'POST', body: { durationMinutes: 60, graceMinutes: 10, override: true } });
+    await sleep(2500);
+    const students = browsers.filter(b => b.role !== 'admin');
+    const notSwitched = students.filter(b => b.view?.ws?.batch?.phase !== 'build_sprint').length;
+    if (notSwitched) sprintChecks.push(`${notSwitched} students still did not see build_sprint 2.5s after start`);
+    const soldLots = new Map((await monitor.db.collection('timedauctions').find({ batch: oid, state: 'sold' }).toArray()).map(a => [String(a.winningTeam), String(a.lot)]));
+    for (const b of students) {
+      const teamId = String(b.view.me.team.id);
+      if (String(b.view.ws.project?.id || '') !== (soldLots.get(teamId) || '')) sprintChecks.push(`${b.view.me.user.name} sees the wrong problem statement`);
+    }
+    const leaders = browsers.filter(b => b.role === 'leader');
+    await Promise.all(leaders.map((b, i) => api('draft', '/api/submissions/mine/draft', { token: b.token, method: 'PUT', body: { projectName: `Project ${i}`, projectDescription: 'Built during the sprint', githubUrl: `https://github.com/example/team-${i}`, techStack: ['React', 'Express'] } })));
+    try { await api('draft', '/api/submissions/mine/draft', { token: students.find(b => b.role === 'member').token, method: 'PUT', body: { projectName: 'x' } }); sprintChecks.push('A team member was able to edit the submission'); } catch (e) { if (e.status !== 403) sprintChecks.push(`Member draft: expected 403, got ${e.status}`); }
+    await sleep(2500);
+    const staleMembers = students.filter(b => b.role === 'member' && !/github\.com\/example\/team-/.test(b.view?.ws?.submission?.githubUrl || '')).length;
+    if (staleMembers) sprintChecks.push(`${staleMembers} members did not see their lead's draft within 2.5s`);
+    let progress = await api('admin', sprintUrl, { token: T });
+    if (progress.teams.filter(t => t.submission).length !== TEAMS) sprintChecks.push(`Admin sees ${progress.teams.filter(t => t.submission).length} drafts, expected ${TEAMS}`);
+    console.log('Build sprint: forcing the deadline to pass…');
+    await monitor.db.collection('batches').updateOne({ _id: oid }, { $set: { buildSprintDeadline: new Date(Date.now() - 1000) } });
+    await sleep(4000);
+    const notClosed = students.filter(b => b.view?.ws?.batch?.phase !== 'submission_closed').length;
+    if (notClosed) sprintChecks.push(`${notClosed} students did not see the sprint auto-close`);
+    try { await api('draft', '/api/submissions/mine/draft', { token: leaders[0].token, method: 'PUT', body: { projectName: 'late edit' } }); sprintChecks.push('Draft accepted after the sprint closed'); } catch (e) { if (e.status !== 400) sprintChecks.push(`Late draft: expected 400, got ${e.status}`); }
+    const half = leaders.slice(0, Math.ceil(leaders.length / 2));
+    await Promise.all(half.map((b, i) => api('finalize', '/api/submissions/mine/finalize', { token: b.token, method: 'POST', body: { projectName: `Project ${i}`, projectDescription: 'Final', githubUrl: `https://github.com/example/team-${i}` } }).catch(e => sprintChecks.push(`Finalize in grace period failed: ${e.message}`))));
+    await monitor.db.collection('batches').updateOne({ _id: oid }, { $set: { submissionDeadline: new Date(Date.now() - 1000) } });
+    try { await api('finalize', '/api/submissions/mine/finalize', { token: leaders.at(-1).token, method: 'POST', body: { projectName: 'p', projectDescription: 'd', githubUrl: 'https://github.com/example/late' } }); sprintChecks.push('Final submission accepted after the deadline'); } catch (e) { if (e.status !== 400) sprintChecks.push(`Late finalize: expected 400, got ${e.status}`); }
+    await api('admin', `${sprintUrl}/extend`, { token: T, method: 'POST', body: { minutes: 15 } });
+    progress = await api('admin', sprintUrl, { token: T });
+    if (progress.batch.phase !== 'build_sprint') sprintChecks.push('Extending a closed sprint did not reopen it');
+    await api('admin', `${sprintUrl}/end`, { token: T, method: 'POST', body: {} });
+    progress = await api('admin', sprintUrl, { token: T });
+    if (progress.batch.phase !== 'submission_closed') sprintChecks.push('Ending the sprint did not close it');
+    const locked = progress.teams.filter(t => t.submission?.finalSubmittedAt).length;
+    if (locked !== half.length) sprintChecks.push(`Admin sees ${locked} locked submissions, expected ${half.length}`);
+    try { await api('admin', resetUrl, { token: T, method: 'POST', body: {} }); sprintChecks.push('Reset was allowed after teams locked final submissions'); }
+    catch (e) { if (e.status !== 409) sprintChecks.push(`Reset with locked submissions: expected 409, got ${e.status}`); }
+    console.log(`Build sprint: ${sprintChecks.length ? sprintChecks.length + ' problem(s)' : 'all checks passed'}`);
 
     // Correctness checks straight from the database
     const db = monitor.db;
     const teams = await db.collection('teams').find({ batch: new mongoose.Types.ObjectId(batch._id) }).toArray();
     const timed = await db.collection('timedauctions').find({ batch: new mongoose.Types.ObjectId(batch._id) }).toArray();
     const seq = await db.collection('auctionsequences').findOne({ batch: new mongoose.Types.ObjectId(batch._id) });
-    const problems = [];
+    const problems = [...sprintChecks];
     const winners = timed.filter(a => a.state === 'sold').map(a => String(a.winningTeam));
     if (new Set(winners).size !== winners.length) problems.push('A team won more than one problem statement');
     for (const team of teams) {
       const userCount = await db.collection('users').countDocuments({ team: team._id });
-      if (team.members.length !== 1 + MEMBERS_PER_TEAM || userCount !== team.members.length) problems.push(`${team.name}: ${team.members.length} members listed, ${userCount} users`);
+      if (team.name !== 'Late Team' && team.members.length !== 1 + MEMBERS_PER_TEAM || userCount !== team.members.length) problems.push(`${team.name}: ${team.members.length} members listed, ${userCount} users`);
       const won = timed.filter(a => a.state === 'sold' && String(a.winningTeam) === String(team._id));
       const spent = won.reduce((s, a) => s + a.winningBid, 0);
       if (spent !== team.spent) problems.push(`${team.name}: spent ${team.spent} but winning bids total ${spent}`);

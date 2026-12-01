@@ -11,6 +11,7 @@ const logger = require('./utils/logger');
 const realtime = require('./realtime');
 const { finalizeExpired } = require('./services/timedAuction.service');
 const { recover: recoverSequences } = require('./services/auctionSequence.service');
+const buildSprint = require('./services/buildSprint.service');
 
 async function seedAdmin() {
   if (!env.adminEmail || !env.adminPassword) return;
@@ -55,7 +56,8 @@ async function start() {
     try {
       const finalized = await finalizeExpired();
       const advanced = await recoverSequences();
-      if (finalized.length || advanced) realtime.notify(null, 'auction-clock');
+      const sprintsClosed = await buildSprint.tick();
+      if (finalized.length || advanced || sprintsClosed) realtime.notify(null, 'auction-clock');
     } catch (error) {
       logger.error(`Auction recovery failed: ${error.message}`);
     } finally {

@@ -11,7 +11,10 @@ async function create(req, res) { res.status(201).json({ batch: await batchServi
 async function get(req, res) { res.json({ batch: await batchService.getById(req.params.batchId) }); }
 async function update(req, res) { res.json({ batch: await batchService.update(req.params.batchId, req.body) }); }
 async function summary(req, res) { res.json(await batchService.summary(req.params.batchId)); }
-async function reset(req, res) { await batchService.reset(req.params.batchId); res.json({ message: 'Batch auction reset successfully.' }); }
+async function reset(req, res) {
+  const result = await batchService.reset(req.params.batchId);
+  res.json({ message: `Auction reset: ${result.bids} bids cleared, all lots reopened, wallets restored${result.sequenceReset ? ', problem auction ready to start again' : ''}.`, ...result });
+}
 async function lots(req, res) { res.json({ lots: await auctionService.listLots(req.params.batchId) }); }
 async function closeLot(req, res) {
   const lot = await AuctionLot.findOne({ _id: req.params.lotId, batch: req.params.batchId });

@@ -139,7 +139,21 @@ The API runs on port 10000 by default. Vite requests `/api` from the same origin
 
 **During the auction:** the admin presses **START AUCTION**, and can put the same Live auction page on the projector. Every student sees the current problem statement, a countdown synced to the server clock, the highest bid, and the bid tape. Only eligible team leads see the bid buttons. Members see "Only your team lead can bid." The server closes each lot at its deadline and opens the next one by itself.
 
-**How live updates work:** after any write, the server sends a small `auction:changed` signal over Socket.IO. Each browser then refetches the REST API. Identical reads are served from a 1–1.5 s in-memory cache that is cleared on every write, so 50 refetches cost about one database query. Bursts of bids are merged into one broadcast. If the socket drops, the browser polls every 4 s until it reconnects.
+**After the auction — build sprint:** in Admin controls → *Build sprint*, set the duration (minutes) and a submission grace period, then press **Start build sprint**. It is blocked while the problem auction is still running, and asks you to confirm if any team has no problem statement. Every student is moved to their **Build sprint** workspace, which shows:
+- the challenge their team won, with its MVP checklist, suggested technical flow, what judges will probe, and the demo script
+- the resources they won and the recommended stack
+- a server-synced countdown
+- the submission form
+
+Team leads save drafts, and teammates see them live. At the deadline the server closes the sprint by itself, and leads then have the grace period to **lock the final submission**. You can **+15 / +30 min** (which also reopens a closed sprint) or **End sprint now**. The admin panel lists every team's challenge, repo/live links, and draft or locked status.
+
+**Reset auction** (Admin controls → Lot management) resets the *selected* batch back to "ready to start":
+- What it clears: bids, lot results, team wallets, timed auctions, the problem-auction sequence (your order and settings are kept), resource allocations, the build-sprint clock, and draft submissions.
+- What it keeps: teams, members and problem statements.
+- It is safe mid-auction: the running lot will not be awarded afterwards.
+- It is refused once any team has locked a final submission.
+
+ after any write, the server sends a small `auction:changed` signal over Socket.IO. Each browser then refetches the REST API. Identical reads are served from a 1–1.5 s in-memory cache that is cleared on every write, so 50 refetches cost about one database query. Bursts of bids are merged into one broadcast. If the socket drops, the browser polls every 4 s until it reconnects.
 
 **Render sizing:**
 - Use the **Starter** plan at minimum; **Standard** (1 CPU) gives comfortable headroom for event day. The Free plan sleeps after 15 minutes idle and has very little CPU.
@@ -149,7 +163,7 @@ The API runs on port 10000 by default. Vite requests `/api` from the same origin
 
 Optional tuning env vars: `AUTH_RATE_LIMIT` (default 400 per 15 min per IP), `BID_RATE_LIMIT_PER_USER` (60/min), `BCRYPT_ROUNDS` (10), `AUCTION_TICK_MS` (2000), `LIVE_COALESCE_MS` (500), `READ_CACHE_MS` (1500), `SESSION_CACHE_MS` (30000).
 
-**Load test:** `npm run loadtest` simulates 10 team leads and 40 members (51 browsers, all from one IP) through a 10-problem-statement auction against a throwaway in-memory MongoDB. It never uses your `.env` database. It reports request latency, how fast bids reach other screens, MongoDB ops/sec, server CPU/RAM, and checks that every allocation and wallet is consistent. Last local run: 25k requests with no 5xx and no rate-limit blocks; bids visible on all screens in 0.8 s median (1.1 s p95); 93 Mongo ops/s average (437 peak); about 160 MB RAM; no correctness problems.
+**Load test:** `npm run loadtest` simulates 10 team leads and 40 members (51 browsers, all from one IP). It resets an auction mid-lot and after completion, then runs a full 10-problem-statement auction and a build sprint, against a throwaway in-memory MongoDB. It never uses your `.env` database. It reports request latency, how fast bids reach other screens, MongoDB ops/sec, server CPU/RAM, and checks that every allocation and wallet is consistent. Last local run: 25k requests with no 5xx and no rate-limit blocks; bids visible on all screens in 0.8 s median (1.1 s p95); 93 Mongo ops/s average (437 peak); about 160 MB RAM; no correctness problems.
 
 ## Environment variables
 
