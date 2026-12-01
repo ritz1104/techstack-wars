@@ -252,13 +252,14 @@ function App() {
 
   async function createBatch(e) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
+    const formEl = e.currentTarget; // React clears currentTarget after the await below
+    const form = new FormData(formEl);
     try {
       const result = await api('/api/admin/batches', { method: 'POST', token, body: JSON.stringify(Object.fromEntries(form.entries())) });
       setBatches(prev => [...prev, result.batch]);
       setSelectedBatchId(result.batch._id);
-      flash('Batch created.');
-      e.currentTarget.reset();
+      flash(`Batch ${result.batch.code} created with the default pack store.`);
+      formEl.reset();
     } catch (e) { flash(e.message, 'error'); }
   }
 
