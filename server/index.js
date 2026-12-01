@@ -36,7 +36,11 @@ async function start() {
   await connectDatabase(env.mongoUri);
   await migrateLegacyData();
   await seedLots();
-  await require('./services/packStore.service').loadDefaults((await require('./services/batch.service').getDefaultBatch())._id);
+  // Stock every batch's store with the default packs and upgrade untouched placeholder packs.
+  await require('./services/batch.service').getDefaultBatch();
+  const { Batch } = require('./models');
+  const packStore = require('./services/packStore.service');
+  for (const batch of await Batch.find({ status: { $ne: 'archived' } }).select('_id')) await packStore.loadDefaults(batch._id);
   await seedAdmin();
   await finalizeExpired();
   await recoverSequences();

@@ -48,7 +48,17 @@ async function main() {
     check('CivicFix needs 5 categories and reserves the cheapest way to cover them (38 TC)', civic?.requiredCategories?.length === 5 && civic.minimumBuy === 38, JSON.stringify({ req: civic?.requiredCategories, min: civic?.minimumBuy }));
     let overview = (await api(`/api/admin/batches/${B}/packs`, { token: T })).data;
     check('Admin store lists packs by category', overview.totalPacks === 27 && overview.categories.some(c => c.name === 'Database' && c.packs.length === 4), JSON.stringify(overview.categories?.map(c => c.name)));
-    const packsCsv = (await api(`/api/admin/batches/${B}/catalog/template?format=csv&kind=packs`, { token: T })).data.toString().split('\n').map(line => line.startsWith('Database,Supabase Pack,') ? line.replace(/,,yes,supabase,/, ',1,yes,supabase,') : line).join('\n');
+    const allPacks = overview.categories.flatMap(c => c.packs);
+    check('Default store has real access info and organiser stock limits', allPacks.every(p => p.hasAccessInfo) && allPacks.find(p => p.name === 'LLM API Credits Pack').stock === 4 && allPacks.find(p => p.name === 'LLM API Credits Pack').organiserProvided && allPacks.find(p => p.name === 'Google Maps Pack').stock === 3, JSON.stringify(allPacks.filter(p => !p.hasAccessInfo).map(p => p.name)));
+    // Simulate packs from an older version (placeholder text) and one the admin customised; Load default packs upgrades only the first.
+    const legacyCsv = ['category,name,price,accessUrl,accessInstructions,slug', 'Tech stack,MERN Stack Pack,10,,"Your instructor shares the starter repo link and setup guide here. Clone it.",mern-stack', 'Database,MongoDB Atlas Pack,8,https://example.org/our-own-guide,Our own steps,mongodb-atlas'].join('\n') + '\n';
+    pre = await upload(T, B, Buffer.from(legacyCsv), 'legacy.csv');
+    await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } });
+    const upgrade = await api(`/api/admin/batches/${B}/packs/load-defaults`, { token: T, method: 'POST', body: {} });
+    const adminStore = (await api(`/api/admin/batches/${B}/packs`, { token: T })).data.categories.flatMap(c => c.packs);
+    check('Load default packs upgrades placeholder packs and keeps admin-edited ones', upgrade.data.upgraded === 1 && adminStore.find(p => p.name === 'MERN Stack Pack').hasAccessInfo, JSON.stringify(upgrade.data));
+    const packsCsv = (await api(`/api/admin/batches/${B}/catalog/template?format=csv&kind=packs`, { token: T })).data.toString().replace(/,,yes,supabase,/, ',1,yes,supabase,'); // slug is unique; fields can span lines
+    if (!packsCsv.includes(',1,yes,supabase,')) check('Test setup: set Supabase stock to 1', false, 'pattern not found');
     pre = await upload(T, B, Buffer.from(packsCsv), 'packs.csv');
     check('Re-importing the packs CSV updates (stock limit on Supabase)', pre.status === 200 && pre.data.summary.packs.update === 27 && pre.data.invalidRows === 0, JSON.stringify(pre.data.summary || pre.data));
     await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } });

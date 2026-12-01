@@ -27,7 +27,7 @@ admin.use(auth, requireAdmin);
 admin.get('/', asyncHandler(async (req, res) => res.json(await store.adminOverview(req.params.batchId))));
 admin.post('/load-defaults', asyncHandler(async (req, res) => {
   const result = await store.loadDefaults(req.params.batchId);
-  res.json({ message: `${result.created} default packs added (${result.total - result.created} already existed).`, ...result });
+  res.json({ message: `${result.created} default packs added, ${result.upgraded} upgraded with real access links (others kept as you edited them).`, ...result });
 }));
 admin.post('/buy-missing', asyncHandler(async (req, res) => {
   const result = await store.autoBuyMissing(req.params.batchId);

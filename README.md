@@ -152,7 +152,20 @@ They come filled with the built-in catalog. Upload with **Preview import**. Ever
 - Storage & media: AWS S3, ImageKit, Cloudinary, Supabase Storage
 - Plus Auth, AI, Maps & location, Realtime, Background jobs, Deployment, and Charts & analytics.
 
-**Replace the placeholder access instructions with your real starter repos before the event.** The admin store panel flags packs that still have no access info.
+Every default pack has an official starter or quickstart link, docs link and step-by-step setup instructions (revealed only to buyers).
+
+**Stock limits** are set only on resources the organisers hand out and pay for:
+
+| Pack | Stock | What you send each buyer privately |
+|---|---|---|
+| LLM API Credits | 4 | an API key or proxy URL |
+| Embeddings + Vector Search | 4 | an embeddings key |
+| AWS S3 | 4 | a bucket name, region and IAM key |
+| Google Maps | 3 | a restricted Maps key |
+
+Everything else runs on free tiers and is unlimited. The admin store panel marks these packs with 🔑. Change any stock or link via the Packs sheet.
+
+Batches created with older placeholder packs are upgraded automatically on startup (or with **Load default packs**); packs you edited yourself are never overwritten.
 
 **How teams buy:**
 - After winning a problem statement, the team lead must buy **at least one pack in every required category**, choosing which one (e.g. Supabase instead of MongoDB). Extra packs in any category can be bought with spare credits.

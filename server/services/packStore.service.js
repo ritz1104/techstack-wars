@@ -3,7 +3,7 @@
 const mongoose = require('mongoose');
 const { Team, AuctionLot, Pack, PackPurchase } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { CATEGORIES, defaultPacks, requiredCategoriesBySlug, DEFAULT_REQUIRED } = require('../constants/packs');
+const { CATEGORIES, defaultPacks, requiredCategoriesBySlug, DEFAULT_REQUIRED, LEGACY_PLACEHOLDER } = require('../constants/packs');
 
 // Pack store. After winning a problem statement a team must buy at least one pack in every
 // category that statement requires (Tech stack, Database, Storage & media, …), choosing which
@@ -161,14 +161,29 @@ async function refundTeam(teamId, session) {
   return owned.reduce((sum, p) => sum + p.price, 0);
 }
 
+// Adds any missing default packs, and upgrades default packs that still carry the old
+// placeholder access text (real links, setup steps, stock). Packs an admin edited are untouched.
 async function loadDefaults(batchId) {
   let created = 0;
+  let upgraded = 0;
   for (const [index, pack] of defaultPacks.entries()) {
-    const result = await Pack.updateOne({ batch: batchId, slug: pack.slug }, { $setOnInsert: { ...pack, batch: batchId, order: index, sold: 0, stock: null, active: true } }, { upsert: true });
+    const { stock, ...rest } = pack;
+    const result = await Pack.updateOne({ batch: batchId, slug: pack.slug }, { $setOnInsert: { ...rest, stock: stock ?? null, batch: batchId, order: index, sold: 0, active: true } }, { upsert: true });
     created += result.upsertedCount || 0;
+    if (!result.upsertedCount) {
+      const found = await Pack.findOne({ batch: batchId, slug: pack.slug, accessUrl: { $in: ['', null] } });
+      const old = found && String(found.accessInstructions || '').includes(LEGACY_PLACEHOLDER) ? found : null;
+      if (old) {
+        await Pack.updateOne({ _id: old._id }, { $set: { accessUrl: pack.accessUrl, accessInstructions: pack.accessInstructions, docsUrl: pack.docsUrl || old.docsUrl, description: pack.description, contents: pack.contents, ...(old.stock === null || old.stock === undefined ? { stock: stock ?? null } : {}) } });
+        upgraded += 1;
+      }
+    }
   }
-  return { created, total: defaultPacks.length };
+  return { created, upgraded, total: defaultPacks.length };
 }
+
+// Packs that need the organisers to hand something out (API keys, buckets).
+const organiserProvided = pack => /Your instructor sends/i.test(pack.accessInstructions || '');
 
 async function adminOverview(batchId) {
   const [packs, purchases, missing] = await Promise.all([
@@ -180,7 +195,7 @@ async function adminOverview(batchId) {
   for (const p of purchases) { const key = String(p.pack); byPack.set(key, [...(byPack.get(key) || []), p.team?.name || 'Team']); }
   const categories = [...new Set(packs.map(p => p.category))].sort((a, b) => categoryOrder(a) - categoryOrder(b) || a.localeCompare(b));
   return {
-    categories: categories.map(name => ({ name, packs: packs.filter(p => p.category === name).map(p => ({ id: p._id, name: p.name, price: p.price, stock: p.stock, sold: p.sold, active: p.active, buyers: byPack.get(String(p._id)) || [], hasAccessInfo: Boolean(p.accessUrl || (p.accessInstructions && !/Your instructor shares/.test(p.accessInstructions))) })) })),
+    categories: categories.map(name => ({ name, packs: packs.filter(p => p.category === name).map(p => ({ id: p._id, name: p.name, price: p.price, stock: p.stock, sold: p.sold, active: p.active, buyers: byPack.get(String(p._id)) || [], hasAccessInfo: Boolean(p.accessUrl || (p.accessInstructions && !p.accessInstructions.includes(LEGACY_PLACEHOLDER))), organiserProvided: organiserProvided(p) })) })),
     missing: missing.map(t => ({ id: t._id, name: t.name, missing: t.missing })),
     totalPacks: packs.length
   };

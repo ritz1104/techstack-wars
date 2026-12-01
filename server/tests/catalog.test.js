@@ -66,3 +66,15 @@ test('the Excel template has the three sheets and every row is valid', async () 
   for (const { row, rowNumber } of byKind.tech.rows) assert.deepEqual(catalog.normalizeTech(row, rowNumber).errors, [], `extra row ${rowNumber}`);
   for (const kind of ['packs', 'tech', 'problems']) assert.equal((await catalog.readFile(Buffer.from(catalog.csvTemplate(kind)), `${kind}.csv`))[0].kind, kind);
 });
+
+test('every default pack has real access info; stock only on organiser-provided resources', () => {
+  const { LEGACY_PLACEHOLDER } = require('../constants/packs');
+  for (const pack of defaultPacks) {
+    assert.ok(pack.accessInstructions.length > 40 && !pack.accessInstructions.includes(LEGACY_PLACEHOLDER), `${pack.slug} instructions`);
+    for (const url of [pack.accessUrl, pack.docsUrl].filter(Boolean)) assert.match(url, /^https:\/\//, `${pack.slug} url`);
+    const organiser = /Your instructor sends/.test(pack.accessInstructions);
+    assert.equal(pack.stock !== null, organiser, `${pack.slug}: stock is set exactly when the organisers hand out keys`);
+    if (!organiser) assert.ok(pack.accessUrl, `${pack.slug} needs a starter/quickstart link`);
+  }
+  assert.deepEqual(defaultPacks.filter(p => p.stock !== null).map(p => [p.slug, p.stock]), [['aws-s3', 4], ['llm-credits', 4], ['vector-search', 4], ['google-maps', 3]]);
+});
