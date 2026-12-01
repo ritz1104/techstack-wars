@@ -1,7 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
-const { AuctionLot, Bid, Team } = require('../models');
+const { AuctionLot, Bid, Team, TimedAuction } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { getTeamBalance } = require('./team.service');
 const { presentLot } = require('./auction.service');
@@ -13,13 +13,24 @@ async function placeBid({ userId, teamId, lotId, amount }) {
   try {
     await session.withTransaction(async () => {
       await Team.updateOne({ _id: teamId }, { $inc: { bidRevision: 1 } }, { session });
-      const lot = await AuctionLot.findById(lotId).session(session);
+      const lot = await AuctionLot.findOne({ _id: lotId, batch: (await Team.findById(teamId).session(session))?.batch }).session(session);
       if (!lot) throw new ApiError(404, 'Auction item not found.');
       if (lot.status !== 'open') throw new ApiError(400, 'This auction lot is closed.');
-      const team = await Team.findById(teamId).session(session);
+      const timedAuction = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['scheduled', 'active', 'paused'] } }).session(session);
+      if (timedAuction) {
+        if (timedAuction.state !== 'active') throw new ApiError(400, 'This timed auction is not accepting bids.');
+        if (!timedAuction.deadline || timedAuction.deadline <= new Date()) throw new ApiError(400, 'The auction deadline has passed.');
+        if (amount < lot.currentBid + timedAuction.minimumIncrement && lot.currentBid > 0) throw new ApiError(400, `The next valid bid is ${lot.currentBid + timedAuction.minimumIncrement} TC.`);
+        if (amount < timedAuction.startingBid && lot.currentBid === 0) throw new ApiError(400, `The opening bid is ${timedAuction.startingBid} TC.`);
+        if (timedAuction.eligibleTeams.length && !timedAuction.eligibleTeams.some(id => id.toString() === teamId.toString())) throw new ApiError(403, 'Your team is not eligible for this auction.');
+      }
+      const team = await Team.findById(teamId).session(session).populate('batch');
       if (!team) throw new ApiError(400, 'Your account is not linked to a team.');
+      if (!team.batch || ['completed', 'archived'].includes(team.batch.status)) throw new ApiError(400, 'This batch is not accepting bids.');
+      const minimumIncrement = timedAuction?.minimumIncrement || 5;
+      const openingBid = timedAuction?.startingBid ?? lot.openingBid;
       if (lot.currentLeaderTeam?.toString() === team._id.toString() && amount <= lot.currentBid) throw new ApiError(400, 'Your new bid must exceed your current bid.');
-      if (amount < (lot.currentBid ? lot.currentBid + 5 : lot.openingBid)) throw new ApiError(400, `The next valid bid is ${lot.currentBid ? lot.currentBid + 5 : lot.openingBid} TC.`);
+      if (amount < (lot.currentBid ? lot.currentBid + minimumIncrement : openingBid)) throw new ApiError(400, `The next valid bid is ${lot.currentBid ? lot.currentBid + minimumIncrement : openingBid} TC.`);
       if (lot.type === 'project') {
         if (team.projectLot && team.projectLot.toString() !== lot._id.toString()) throw new ApiError(400, 'Your team already owns a project idea.');
         const other = await AuctionLot.findOne({ _id: { $ne: lot._id }, type: 'project', status: 'open', currentLeaderTeam: team._id }).session(session);
@@ -32,7 +43,7 @@ async function placeBid({ userId, teamId, lotId, amount }) {
       if (amount + reserve > available) throw new ApiError(400, lot.type === 'project' ? `Your bid must leave at least ${lot.minimumBuy} TC available for the required tech stack. You have ${available} TC available for this lot.` : `Not enough available credits. You have ${available} TC available for this lot.`);
       const updated = await AuctionLot.updateOne({ _id: lot._id, status: 'open', currentBid: lot.currentBid, currentLeaderTeam: lot.currentLeaderTeam }, { $set: { currentBid: amount, currentLeaderTeam: team._id, currentLeaderUser: userId } }, { session });
       if (updated.modifiedCount !== 1) throw new ApiError(409, 'The lot changed while you were bidding. Please try again.');
-      await Bid.create([{ lot: lot._id, team: team._id, user: userId, amount }], { session });
+      await Bid.create([{ batch: team.batch._id, lot: lot._id, auction: timedAuction?._id || null, team: team._id, user: userId, amount }], { session });
       placedLot = lot._id;
     });
   } finally {

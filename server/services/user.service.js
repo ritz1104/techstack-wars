@@ -1,14 +1,25 @@
 'use strict';
 
-const { User } = require('../models');
+const { User, Team } = require('../models');
 const { getTeamBalance } = require('./team.service');
+const { cached } = require('../utils/microCache');
 
-async function currentUser(userId) {
-  const user = await User.findById(userId).populate('team');
+// Accepts either a user id or the user document already loaded by the auth middleware.
+// Team money fields are always re-read here (shared by teammates, cleared on every write)
+// because the auth middleware's copy of the user is only trusted for identity.
+async function currentUser(userOrId) {
+  const user = userOrId?.team !== undefined && userOrId?._id
+    ? userOrId
+    : await User.findById(userOrId).populate({ path: 'team', populate: { path: 'batch' } });
   let team = null;
-  if (user?.team) {
-    const balance = await getTeamBalance(user.team._id);
-    team = { id: user.team._id, name: user.team.name, inviteCode: user.team.inviteCode, startingCredits: user.team.startingCredits, spent: user.team.spent, projectReserve: user.team.projectReserve, available: balance.available, members: await User.find({ team: user.team._id }).select('name email role') };
+  const teamId = user?.team ? String(user.team._id || user.team) : null;
+  if (teamId) {
+    const [fresh, balance, members] = await Promise.all([
+      cached(`team:${teamId}`, () => Team.findById(teamId).populate('batch')),
+      cached(`balance:${teamId}`, () => getTeamBalance(teamId)),
+      cached(`members:${teamId}`, () => User.find({ team: teamId }).select('name email role'), 30000)
+    ]);
+    if (fresh) team = { id: fresh._id, name: fresh.name, inviteCode: fresh.inviteCode, startingCredits: fresh.startingCredits, spent: fresh.spent, projectReserve: fresh.projectReserve, available: balance.available, batch: fresh.batch, members };
   }
   return { user, team };
 }

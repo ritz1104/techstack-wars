@@ -3,6 +3,7 @@
 const { AuctionLot, Team, Bid, User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { presentLot } = require('./auction.service');
+const batchService = require('./batch.service');
 
 async function closeLot(id) {
   const lot = await AuctionLot.findById(id);
@@ -42,15 +43,14 @@ async function reopenLot(id) {
   return presentLot(lot);
 }
 
-async function resetAuction() {
-  await Bid.deleteMany({});
-  await AuctionLot.updateMany({}, { $set: { currentBid: 0, currentLeaderTeam: null, currentLeaderUser: null, winningTeam: null, winningBid: 0, status: 'open' } });
-  await Team.updateMany({}, { $set: { spent: 0, projectLot: null, projectReserve: 0 } });
-}
-
 async function summary() {
   const [teams, users, openLots, closedLots, bids] = await Promise.all([Team.countDocuments(), User.countDocuments({ role: { $ne: 'admin' } }), AuctionLot.countDocuments({ status: 'open' }), AuctionLot.countDocuments({ status: 'closed' }), Bid.countDocuments()]);
   return { teams, users, openLots, closedLots, bids };
+}
+
+async function resetAuction(batchId = null) {
+  if (batchId) return batchService.reset(batchId);
+  return batchService.reset((await batchService.getDefaultBatch())._id);
 }
 
 module.exports = { closeLot, reopenLot, resetAuction, summary };

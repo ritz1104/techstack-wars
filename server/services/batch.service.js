@@ -1,0 +1,128 @@
+'use strict';
+
+const mongoose = require('mongoose');
+const { Batch, Team, AuctionLot, Bid } = require('../models');
+const ApiError = require('../utils/ApiError');
+const statuses = require('../constants/batchStatus');
+
+function normalizeCode(value) {
+  return String(value || '').trim().toUpperCase();
+}
+
+function normalizeStartingCredits(value) {
+  const credits = Number(value);
+  if (!Number.isInteger(credits) || credits < 0) throw new ApiError(400, 'Starting credits must be a non-negative integer.');
+  return credits;
+}
+
+async function getDefaultBatch() {
+  let batch = await Batch.findOne({ code: 'LEGACY' });
+  if (!batch) batch = await Batch.create({ name: 'Legacy Batch', code: 'LEGACY', status: statuses.ACTIVE, startingCredits: 100, description: 'Migrated records from the original auction.' });
+  return batch;
+}
+
+async function migrateLegacyData() {
+  const batch = await getDefaultBatch();
+  try {
+    await AuctionLot.collection.dropIndex('slug_1');
+  } catch (error) {
+    if (error.codeName !== 'IndexNotFound') throw error;
+  }
+  try {
+    await AuctionLot.collection.dropIndex('batch_1_problemStatementId_1');
+  } catch (error) {
+    if (error.codeName !== 'IndexNotFound') throw error;
+  }
+  await Team.updateMany({ batch: null }, { $set: { batch: batch._id, startingCredits: batch.startingCredits } });
+  await AuctionLot.updateMany({ batch: null }, { $set: { batch: batch._id } });
+  await Bid.updateMany({ batch: null }, { $set: { batch: batch._id } });
+  const legacyProjects = await AuctionLot.find({ batch: batch._id, type: 'project', problemStatementId: { $exists: false } }).select('_id slug');
+  for (const lot of legacyProjects) {
+    await AuctionLot.updateOne({ _id: lot._id }, { $set: { problemStatementId: lot.slug } });
+  }
+  await AuctionLot.syncIndexes();
+  return batch;
+}
+
+async function getById(id) {
+  if (!mongoose.isValidObjectId(id)) throw new ApiError(400, 'Invalid batch ID.');
+  const batch = await Batch.findById(id);
+  if (!batch) throw new ApiError(404, 'Batch not found.');
+  return batch;
+}
+
+async function list() {
+  return Batch.find().sort({ createdAt: 1 });
+}
+
+async function create({ name, code, status, startingCredits, description, createdBy, ...lifecycle }) {
+  const normalized = normalizeCode(code);
+  const credits = normalizeStartingCredits(startingCredits);
+  if (!name || !normalized) throw new ApiError(400, 'Batch name and code are required.');
+  if (status && !Object.values(statuses).includes(status)) throw new ApiError(400, 'Invalid batch status.');
+  try {
+    return await Batch.create({ name: String(name).trim(), code: normalized, status: status || statuses.DRAFT, startingCredits: credits, description: String(description || '').trim(), createdBy, ...lifecycle });
+  } catch (error) {
+    if (error.code === 11000) throw new ApiError(409, 'That batch code is already in use.');
+    throw error;
+  }
+}
+
+async function update(id, changes) {
+  const batch = await getById(id);
+  changes = {
+    ...(changes.name !== undefined ? { name: String(changes.name).trim() } : {}),
+    ...(changes.code !== undefined ? { code: changes.code } : {}),
+    ...(changes.status !== undefined ? { status: changes.status } : {}),
+    ...(changes.startingCredits !== undefined ? { startingCredits: Number(changes.startingCredits) } : {}),
+    ...(changes.description !== undefined ? { description: String(changes.description).trim() } : {})
+    ,...(changes.phase !== undefined ? { phase: changes.phase } : {})
+    ,...(changes.registrationStartsAt !== undefined ? { registrationStartsAt: changes.registrationStartsAt } : {})
+    ,...(changes.registrationDeadline !== undefined ? { registrationDeadline: changes.registrationDeadline } : {})
+    ,...(changes.buildSprintStartsAt !== undefined ? { buildSprintStartsAt: changes.buildSprintStartsAt } : {})
+    ,...(changes.buildSprintDeadline !== undefined ? { buildSprintDeadline: changes.buildSprintDeadline } : {})
+    ,...(changes.submissionDeadline !== undefined ? { submissionDeadline: changes.submissionDeadline } : {})
+    ,...(changes.judgingDeadline !== undefined ? { judgingDeadline: changes.judgingDeadline } : {})
+    ,...(changes.allowLateSubmissions !== undefined ? { allowLateSubmissions: Boolean(changes.allowLateSubmissions) } : {})
+    ,...(changes.autoAdvancePhase !== undefined ? { autoAdvancePhase: Boolean(changes.autoAdvancePhase) } : {})
+  };
+  if (changes.code !== undefined) changes.code = normalizeCode(changes.code);
+  if (changes.startingCredits !== undefined && (!Number.isInteger(changes.startingCredits) || changes.startingCredits < 0)) throw new ApiError(400, 'Starting credits must be a non-negative integer.');
+  if (changes.status && !Object.values(statuses).includes(changes.status)) throw new ApiError(400, 'Invalid batch status.');
+  if (changes.status === statuses.ARCHIVED && batch.status === statuses.ACTIVE) {
+    const activeLots = await AuctionLot.countDocuments({ batch: batch._id, status: 'open' });
+    if (activeLots) throw new ApiError(400, 'Close all open lots before archiving this batch.');
+  }
+  Object.assign(batch, changes);
+  return batch.save();
+}
+
+async function summary(id) {
+  const batch = await getById(id);
+  const [teams, lots, bids, openLots, closedLots] = await Promise.all([
+    Team.countDocuments({ batch: batch._id }),
+    AuctionLot.countDocuments({ batch: batch._id }),
+    Bid.countDocuments({ batch: batch._id }),
+    AuctionLot.countDocuments({ batch: batch._id, status: 'open' }),
+    AuctionLot.countDocuments({ batch: batch._id, status: 'closed' })
+  ]);
+  return { batch, teams, lots, bids, openLots, closedLots };
+}
+
+async function reset(id) {
+  const batch = await getById(id);
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const teams = await Team.find({ batch: batch._id }).select('_id').session(session);
+      const teamIds = teams.map(team => team._id);
+      await Bid.deleteMany({ batch: batch._id }, { session });
+      await AuctionLot.updateMany({ batch: batch._id }, { $set: { currentBid: 0, currentLeaderTeam: null, currentLeaderUser: null, winningTeam: null, winningBid: 0, status: 'open' } }, { session });
+      await Team.updateMany({ batch: batch._id }, { $set: { spent: 0, projectLot: null, projectReserve: 0 } }, { session });
+    });
+  } finally {
+    await session.endSession();
+  }
+}
+
+module.exports = { normalizeCode, normalizeStartingCredits, getDefaultBatch, migrateLegacyData, getById, list, create, update, summary, reset };

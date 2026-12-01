@@ -4,7 +4,7 @@ const userService = require('../services/user.service');
 const authService = require('../services/auth.service');
 
 async function me(req, res) {
-  const result = await userService.currentUser(req.user._id);
+  const result = await userService.currentUser(req.user);
   res.json({ user: authService.safeUser(result.user), team: result.team });
 }
 

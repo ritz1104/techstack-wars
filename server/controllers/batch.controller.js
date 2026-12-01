@@ -1,0 +1,27 @@
+'use strict';
+
+const batchService = require('../services/batch.service');
+const auctionService = require('../services/auction.service');
+const adminService = require('../services/admin.service');
+const { AuctionLot } = require('../models');
+const ApiError = require('../utils/ApiError');
+
+async function list(req, res) { res.json({ batches: await batchService.list() }); }
+async function create(req, res) { res.status(201).json({ batch: await batchService.create({ ...req.body, createdBy: req.user._id }) }); }
+async function get(req, res) { res.json({ batch: await batchService.getById(req.params.batchId) }); }
+async function update(req, res) { res.json({ batch: await batchService.update(req.params.batchId, req.body) }); }
+async function summary(req, res) { res.json(await batchService.summary(req.params.batchId)); }
+async function reset(req, res) { await batchService.reset(req.params.batchId); res.json({ message: 'Batch auction reset successfully.' }); }
+async function lots(req, res) { res.json({ lots: await auctionService.listLots(req.params.batchId) }); }
+async function closeLot(req, res) {
+  const lot = await AuctionLot.findOne({ _id: req.params.lotId, batch: req.params.batchId });
+  if (!lot) throw new ApiError(404, 'Auction lot not found in this batch.');
+  res.json({ message: 'Lot closed.', lot: await adminService.closeLot(lot._id) });
+}
+async function reopenLot(req, res) {
+  const lot = await AuctionLot.findOne({ _id: req.params.lotId, batch: req.params.batchId });
+  if (!lot) throw new ApiError(404, 'Auction lot not found in this batch.');
+  res.json({ message: 'Lot reopened.', lot: await adminService.reopenLot(lot._id) });
+}
+
+module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot };

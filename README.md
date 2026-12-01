@@ -10,9 +10,11 @@ A full-stack team auction platform for the TechStack Wars college buildathon. Bu
 - Eight embedded problem statements from the supplied TechStack Wars brief: CivicFix, DocuMind, SkillSwap, StudyPilot, FoodBridge, TrustCert, SafeTrail, and UptimeRadar.
 - Technology, resource, and power-up auction catalog.
 - Server-side bidding rules: only registered team leaders can bid, bids must use increments of 5 TC, project ideas enforce their minimum stack reserve, and the same team cannot win multiple project ideas.
-- Live-feeling auction updates by polling the API every 3.5 seconds.
+- Real-time auction updates over Socket.IO (instant push after every bid, deadline, or admin action), with a slow polling fallback.
 - Leaderboard, bid history, team wallet, project details, and team invite code.
 - Admin control room to close/reopen lots and reset the auction.
+- Persistent timed auctions with scheduled, active, paused, sold, unsold, and cancelled states.
+- Competition lifecycle phases, resource inventory/allocation records, team-owned submissions, judge assignments, and rubric evaluations.
 - Mobile-responsive layout.
 
 ## Stack
@@ -45,7 +47,109 @@ Requirements: Node.js 20+ and a MongoDB database (MongoDB Atlas is fine).
 
 Run backend unit checks with `npm test`.
 
+### Batch migration
+
+Existing teams, auction lots, and bids are assigned idempotently to the `LEGACY` batch on application startup. The migration also replaces the old globally unique lot-slug index with batch-scoped indexes. To run it explicitly before deployment:
+
+```bash
+npm run migrate:batches
+```
+
+Back up MongoDB before the first production migration. The migration does not delete collections, users, teams, lots, or bids. To roll back, restore the backup; there is no automatic destructive rollback.
+
+### Batch APIs
+
+Administrative batch endpoints require the existing admin JWT:
+
+- `GET /api/admin/batches`
+- `POST /api/admin/batches`
+- `GET /api/admin/batches/:batchId`
+- `PATCH /api/admin/batches/:batchId`
+- `GET /api/admin/batches/:batchId/summary`
+- `GET /api/admin/batches/:batchId/lots`
+- `POST /api/admin/batches/:batchId/auction/reset`
+- `GET /api/admin/batches/:batchId/problem-statements`
+- `POST /api/admin/batches/:batchId/problem-statements`
+- `PATCH /api/admin/batches/:batchId/problem-statements/:lotId`
+- `GET /api/admin/batches/:batchId/problem-statements/template`
+- `POST /api/admin/batches/:batchId/problem-statements/import/preview`
+- `POST /api/admin/batches/:batchId/problem-statements/import/confirm`
+
+### Timed auctions and competition APIs
+
+Timed auctions are persisted in MongoDB. The server runs a five-second recovery loop on startup and during normal operation, so expired active auctions are finalized without an admin browser remaining open. The stored `deadline` is authoritative; polling countdowns are informational. Finalization uses a conditional state transition and a MongoDB transaction, and is safe to retry.
+
+- `POST /api/admin/batches/:batchId/timed-auctions`
+- `GET /api/admin/batches/:batchId/timed-auctions`
+- `POST /api/admin/batches/:batchId/timed-auctions/:auctionId/start`
+- `POST /api/admin/batches/:batchId/timed-auctions/:auctionId/pause`
+- `POST /api/admin/batches/:batchId/timed-auctions/:auctionId/resume`
+- `POST /api/admin/batches/:batchId/timed-auctions/:auctionId/cancel`
+- `GET /api/admin/batches/:batchId/lifecycle`
+- `POST /api/admin/batches/:batchId/lifecycle/transition`
+- `POST /api/admin/batches/:batchId/resources`
+- `GET /api/admin/batches/:batchId/resources`
+- `GET /api/admin/batches/:batchId/resource-allocations`
+
+### Automated problem-statement sequence
+
+The problem-statement round is configured once per batch and then driven by the backend. `POST /api/batches/:batchId/problem-auction/configure` accepts `durationSeconds`, `transitionDelaySeconds`, `startingBid`, `minimumIncrement`, `repeatUnsold`, `pauseOnException`, `pauseCurrentAuction`, `oneProjectPerTeam`, and an optional ordered `lotOrder`. The order is validated against project lots in the selected batch.
+
+- `GET /api/batches/:batchId/problem-auction` — authenticated admin or team view
+- `POST /api/batches/:batchId/problem-auction/configure` — admin configuration
+- `POST /api/batches/:batchId/problem-auction/start` — admin-only `START AUCTION`
+- `POST /api/batches/:batchId/problem-auction/pause`
+- `POST /api/batches/:batchId/problem-auction/resume`
+- `POST /api/batches/:batchId/problem-auction/cancel`
+
+Only one sequence exists per batch. A sequence stores its ordered lots, current index, current timed auction, completed sold/unsold results, transition delay, retry policy, and status. The server recovery loop finalizes expired timed auctions and advances a sequence after restart. Team eligibility is recalculated before every lot, so teams with a project allocation are excluded from later project auctions. Sequence bids reference their specific timed auction and cannot be reused by a retry.
+
+Pausing the sequence also pauses the current lot by default and stores remaining milliseconds. Resuming restores that remaining time; completed results are never removed. Cancelling closes only the current/remaining sequence and preserves completed results.
+
+Competition phases are transitioned explicitly by an administrator. Moving into `build_sprint` requires every team to have an official project allocation unless the admin sends the documented `override` flag. Resource inventory is decremented only during finalized auction transactions; mandatory competition requirements should not be modeled as scarce resources.
+
+Team submission endpoints are:
+
+- `GET /api/submissions/mine`
+- `PUT /api/submissions/mine/draft`
+- `POST /api/submissions/mine/finalize`
+
+Finalization derives the team and winning problem statement from the authenticated team, validates URLs, enforces the batch deadline, and locks the submission. Judges use `GET /api/judge/batches/:batchId/assignments` and `PUT /api/judge/assignments/:assignmentId`; administrators assign judges through `POST /api/admin/batches/:batchId/assignments`.
+
+The current implementation uses one fixed default rubric totaling 100 points. Evaluation revisions, public result publication controls, persistent admin audit records, and multi-instance distributed scheduling remain deployment follow-up work.
+
+CSV/XLSX imports are limited to 500 rows and 5 MB. Uploads are previewed first and require an explicit confirmation token. Required columns are `problemStatementId`, `title`, `description`, `openingBid`, and `minimumBuy`; optional metadata includes `organization`, `sourceUrl`, `sourceEdition`, `category`, `difficulty`, `users`, `mvp`, `flow`, `hardPart`, and `demoScript`. Use `|` to separate list values.
+
+`exceljs` currently has a moderate transitive `uuid` advisory reported by `npm audit`; no forced downgrade was applied because it would be a breaking parser change. Uploaded files are constrained by type, size, row count, and preview validation.
+
 The API runs on port 10000 by default. Vite requests `/api` from the same origin in production; for local development, configure a Vite proxy if you want the frontend to call the backend without setting `VITE_API_URL`. Add this to `client/vite.config.js` under `server`: `proxy: { '/api': 'http://localhost:10000' }`.
+
+## Running a live class (45–50 students)
+
+**Before class (admin):**
+1. Admin controls → create a batch (e.g. code `FS36`) → **Activate batch**.
+2. Add or import the problem statements for that batch.
+3. Configure the problem-auction order, duration and increment. Don't press START yet.
+4. Open the site 5 minutes early so the Render instance is warm.
+
+**Students:**
+- The team lead picks **Create team** and enters the **batch code** (`FS36`). They then share their team's invite code.
+- Up to 4 teammates pick **Join team** and enter that invite code. 50 students means about 10 teams of 5.
+- Everyone opens **Live auction** in the sidebar. A "LIVE AUCTION RUNNING" banner also appears on every page once it starts.
+
+**During the auction:** the admin presses **START AUCTION**, and can put the same Live auction page on the projector. Every student sees the current problem statement, a countdown synced to the server clock, the highest bid, and the bid tape. Only eligible team leads see the bid buttons. Members see "Only your team lead can bid." The server closes each lot at its deadline and opens the next one by itself.
+
+**How live updates work:** after any write, the server sends a small `auction:changed` signal over Socket.IO. Each browser then refetches the REST API. Identical reads are served from a 1–1.5 s in-memory cache that is cleared on every write, so 50 refetches cost about one database query. Bursts of bids are merged into one broadcast. If the socket drops, the browser polls every 4 s until it reconnects.
+
+**Render sizing:**
+- Use the **Starter** plan at minimum; **Standard** (1 CPU) gives comfortable headroom for event day. The Free plan sleeps after 15 minutes idle and has very little CPU.
+- Keep **one instance** (`numInstances: 1`). The auction clock and the socket broadcasts run inside the process. Scaling to more instances would need a Redis adapter and a leader lock.
+- MongoDB Atlas must be a replica set (all Atlas tiers are), because bids use transactions. The free M0 tier is capped at about 100 operations/second; the load test peaks above that during bidding bursts, so use Flex or M10 for the live event.
+- `trust proxy` is enabled so rate limits apply per student. A whole class often shares one college IP, which is why the auth limit is sized for a classroom.
+
+Optional tuning env vars: `AUTH_RATE_LIMIT` (default 400 per 15 min per IP), `BID_RATE_LIMIT_PER_USER` (60/min), `BCRYPT_ROUNDS` (10), `AUCTION_TICK_MS` (2000), `LIVE_COALESCE_MS` (500), `READ_CACHE_MS` (1500), `SESSION_CACHE_MS` (30000).
+
+**Load test:** `npm run loadtest` simulates 10 team leads and 40 members (51 browsers, all from one IP) through a 10-problem-statement auction against a throwaway in-memory MongoDB. It never uses your `.env` database. It reports request latency, how fast bids reach other screens, MongoDB ops/sec, server CPU/RAM, and checks that every allocation and wallet is consistent. Last local run: 25k requests with no 5xx and no rate-limit blocks; bids visible on all screens in 0.8 s median (1.1 s p95); 93 Mongo ops/s average (437 peak); about 160 MB RAM; no correctness problems.
 
 ## Environment variables
 

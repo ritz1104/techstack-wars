@@ -3,7 +3,9 @@
 const mongoose = require('mongoose');
 
 const lotSchema = new mongoose.Schema({
-  slug: { type: String, required: true, unique: true, index: true },
+  batch: { type: mongoose.Schema.Types.ObjectId, ref: 'Batch', default: null, index: true },
+  resource: { type: mongoose.Schema.Types.ObjectId, ref: 'Resource', default: null, index: true },
+  slug: { type: String, required: true, index: true },
   title: { type: String, required: true },
   type: { type: String, enum: ['project', 'technology', 'resource', 'powerup'], required: true },
   category: String,
@@ -11,6 +13,10 @@ const lotSchema = new mongoose.Schema({
   openingBid: { type: Number, required: true },
   currentBid: { type: Number, default: 0 },
   minimumBuy: { type: Number, default: 0 },
+  problemStatementId: { type: String, trim: true, maxlength: 80 },
+  organization: { type: String, trim: true, maxlength: 160 },
+  sourceUrl: { type: String, trim: true, maxlength: 500 },
+  sourceEdition: { type: String, trim: true, maxlength: 80 },
   description: String,
   users: [String],
   mvp: [String],
@@ -26,5 +32,10 @@ const lotSchema = new mongoose.Schema({
   winningBid: { type: Number, default: 0 },
   order: { type: Number, default: 0 }
 }, { timestamps: true });
+
+lotSchema.index({ batch: 1, slug: 1 }, { unique: true });
+lotSchema.index({ batch: 1, type: 1, status: 1 });
+lotSchema.index({ batch: 1, problemStatementId: 1 }, { unique: true, partialFilterExpression: { problemStatementId: { $type: 'string' } } });
+lotSchema.set('autoIndex', false);
 
 module.exports = mongoose.models.AuctionLot || mongoose.model('AuctionLot', lotSchema);

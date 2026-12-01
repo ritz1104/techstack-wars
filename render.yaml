@@ -2,7 +2,11 @@ services:
   - type: web
     name: techstack-wars
     runtime: node
-    plan: free
+    # "free" works for testing, but it sleeps after 15 idle minutes (≈1 minute cold start)
+    # and has very little CPU. For a live class of 45–50 students use "starter" or above.
+    plan: starter
+    # Keep exactly ONE instance: the auction clock and the Socket.IO broadcasts run in-process.
+    numInstances: 1
     buildCommand: npm install && npm --prefix client install && npm --prefix client run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -17,3 +21,6 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      # Bcrypt cost for new passwords. 10 keeps 50 simultaneous sign-ups fast on small instances.
+      - key: BCRYPT_ROUNDS
+        value: "10"

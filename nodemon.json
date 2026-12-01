@@ -1,0 +1,13 @@
+{
+  "watch": [
+    "server"
+  ],
+  "ignore": [
+    "client",
+    "client/**",
+    "client/dist",
+    "node_modules"
+  ],
+  "ext": "js,json",
+  "exec": "node server/index.js"
+}

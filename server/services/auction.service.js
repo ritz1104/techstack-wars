@@ -13,19 +13,22 @@ function presentLot(lot) {
   };
 }
 
-async function listLots() {
-  const lots = await AuctionLot.find().populate('currentLeaderTeam', 'name').populate('winningTeam', 'name').sort({ type: 1, order: 1, createdAt: 1 });
+async function listLots(batchId = null) {
+  if (!batchId) batchId = (await require('./batch.service').getDefaultBatch())._id;
+  const query = batchId ? { batch: batchId } : {};
+  const lots = await AuctionLot.find(query).populate('currentLeaderTeam', 'name').populate('winningTeam', 'name').sort({ type: 1, order: 1, createdAt: 1 });
   return lots.map(presentLot);
 }
 
-async function seedLots() {
+async function seedLots(batchId = null) {
+  const batch = batchId || (await require('./batch.service').getDefaultBatch())._id;
   for (const item of projectLots) {
     const { _id, ...data } = item;
-    await AuctionLot.updateOne({ slug: data.slug }, { $setOnInsert: data }, { upsert: true });
+    await AuctionLot.updateOne({ batch, slug: data.slug }, { $setOnInsert: { ...data, batch, problemStatementId: data.problemStatementId || data.slug } }, { upsert: true });
   }
   for (let i = 0; i < techLots.length; i += 1) {
     const [slug, title, type, category, description, openingBid] = techLots[i];
-    await AuctionLot.updateOne({ slug }, { $setOnInsert: { slug, title, type, category, description, openingBid, order: 20 + i, status: auctionStatus.OPEN } }, { upsert: true });
+    await AuctionLot.updateOne({ batch, slug }, { $setOnInsert: { batch, slug, title, type, category, description, openingBid, order: 20 + i, status: auctionStatus.OPEN } }, { upsert: true });
   }
 }
 

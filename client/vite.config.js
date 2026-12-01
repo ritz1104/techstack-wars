@@ -11,7 +11,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api': `http://localhost:${apiPort}`
+        '/api': `http://localhost:${apiPort}`,
+        '/socket.io': { target: `http://localhost:${apiPort}`, ws: true }
       }
     }
   };
