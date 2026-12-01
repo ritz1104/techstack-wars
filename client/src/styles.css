@@ -64,3 +64,21 @@
 .inline-label input{width:80px}
 .admin-lot-bid a{color:var(--lime);margin-right:8px}
 .live-timer small{margin-top:4px}
+
+/* ---- Catalog import & tech pack ---- */
+.catalog-import{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.catalog-import code{font:500 12px var(--mono);color:var(--lime)}
+.import-preview{margin-top:14px;display:flex;flex-direction:column;gap:12px}
+.import-summary{display:flex;gap:12px;flex-wrap:wrap}
+.import-summary div{display:flex;flex-direction:column;gap:3px;padding:10px 14px;border:1px solid rgba(216,255,69,.4);border-radius:10px}
+.import-summary span{color:var(--soft);font-size:13px}
+.import-summary .import-summary-bad{border-color:rgba(255,124,104,.5)}
+.import-rows{display:flex;flex-direction:column;gap:6px;max-height:380px;overflow:auto}
+.import-rows>div{display:flex;gap:12px;align-items:flex-start;padding:9px 12px;border:1px solid var(--line);border-radius:10px}
+.import-rows small{font-weight:400;margin-left:6px}
+.import-row-bad{border-color:rgba(255,124,104,.5)!important;background:rgba(255,124,104,.06)}
+.import-error{color:var(--red);margin:4px 0 0;font-size:13px}
+.tech-pack-due{border-color:rgba(255,124,104,.55)}
+.tech-pack-card .tech-items-list button{white-space:nowrap}
+.live-banner-warn{border-color:var(--red);background:rgba(255,124,104,.08)}
+.live-banner-warn strong,.live-banner-warn .live-banner-cta{color:var(--red)!important}

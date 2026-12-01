@@ -115,7 +115,7 @@ async function summary(id) {
 // members and the auction configuration (order, duration, increment) are kept.
 // Refused once any team has locked a final submission, so real work is never erased.
 async function reset(id) {
-  const { TimedAuction, AuctionSequence, Resource, ResourceAllocation, Submission } = require('../models');
+  const { TimedAuction, AuctionSequence, Resource, ResourceAllocation, Submission, TechPack } = require('../models');
   const batch = await getById(id);
   const locked = await Submission.countDocuments({ batch: batch._id, finalSubmittedAt: { $ne: null } });
   if (locked) throw new ApiError(409, `${locked} team(s) have already locked a final submission, so this batch can no longer be reset.`);
@@ -127,7 +127,8 @@ async function reset(id) {
         Bid.deleteMany({ batch: batch._id }, { session }),
         TimedAuction.deleteMany({ batch: batch._id }, { session }),
         ResourceAllocation.deleteMany({ batch: batch._id }, { session }),
-        Submission.deleteMany({ batch: batch._id }, { session })
+        Submission.deleteMany({ batch: batch._id }, { session }),
+        TechPack.deleteMany({ batch: batch._id }, { session })
       ]);
       await AuctionLot.updateMany({ batch: batch._id }, { $set: { currentBid: 0, currentLeaderTeam: null, currentLeaderUser: null, winningTeam: null, winningBid: 0, status: 'open' } }, { session });
       await Team.updateMany({ batch: batch._id }, { $set: { spent: 0, projectLot: null, projectReserve: 0 } }, { session });

@@ -137,6 +137,21 @@ The API runs on port 10000 by default. Vite requests `/api` from the same origin
 - Up to 4 teammates pick **Join team** and enter that invite code. 50 students means about 10 teams of 5.
 - Everyone opens **Live auction** in the sidebar. A "LIVE AUCTION RUNNING" banner also appears on every page once it starts.
 
+**Importing the catalog (CSV or Excel):** in Admin controls → *Problem statements*, use one of the template buttons:
+- **Excel template (both)**: one workbook with sheets *Problem statements* and *Tech & resources*, plus an *Instructions* sheet.
+- **CSV: problem statements** or **CSV: tech & resources**: a CSV holds one kind only.
+
+The templates come filled with the built-in catalog. Edit them and upload with **Preview import**. Every row is checked and listed as new, update or error; nothing is saved until you confirm. Re-importing a row with the same `problemStatementId` (or tech `slug`) updates it, as long as nobody has bid on it.
+- **Problem statement columns:** `problemStatementId`, `title`, `description` and `openingBid` are required. `techItems` is written as `Name:price:Must|Name:price:Optional`. `minimumBuy` can be left blank: it then defaults to the total of the Must items, and it must be at least that total. Optional: `category`, `difficulty`, `users`, `mvp` (lists separated by `|`), `flow`, `hardPart`, `demoScript`, `organization`, `sourceUrl`, `sourceEdition`, `order`.
+- **Tech & resources columns:** `title`, `type` (technology / resource / powerup) and `openingBid` are required. Optional: `category`, `description`, `included`, `slug`, `order`.
+
+**Compulsory tech stack pack:** while bidding, a problem statement's `minimumBuy` is reserved from the team's wallet. After a team wins, its lead must **buy the required pack** (all its Must items) on the Build sprint page. The reserve turns into spend, so the team's free credits don't change. Optional items can then be bought one by one from free credits.
+- Members see the pack but can't buy it.
+- The build sprint **cannot start** until every winning team has its pack. The admin panel shows who is missing it, with a **Buy missing packs for them** button (the start confirmation offers the same).
+- Reopening a won problem statement refunds its pack. **Reset auction** clears all packs.
+
+`npm run test:e2e` checks the import and tech-pack flow end to end against a throwaway in-memory database.
+
 **During the auction:** the admin presses **START AUCTION**, and can put the same Live auction page on the projector. Every student sees the current problem statement, a countdown synced to the server clock, the highest bid, and the bid tape. Only eligible team leads see the bid buttons. Members see "Only your team lead can bid." The server closes each lot at its deadline and opens the next one by itself.
 
 **After the auction — build sprint:** in Admin controls → *Build sprint*, set the duration (minutes) and a submission grace period, then press **Start build sprint**. It is blocked while the problem auction is still running, and asks you to confirm if any team has no problem statement. Every student is moved to their **Build sprint** workspace, which shows:

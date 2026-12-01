@@ -9,7 +9,7 @@ async function start(req, res) {
   try {
     res.json({ batch: await service.start(req.params.batchId, req.body || {}) });
   } catch (error) {
-    if (error.needsOverride) return res.status(409).json({ message: error.message, needsOverride: true });
+    if (error.needsOverride) return res.status(409).json({ message: error.message, needsOverride: error.needsOverride });
     throw error;
   }
 }

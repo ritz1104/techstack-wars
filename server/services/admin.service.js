@@ -34,7 +34,13 @@ async function reopenLot(id) {
     const team = await Team.findById(lot.winningTeam);
     if (team) {
       team.spent = Math.max(0, team.spent - lot.winningBid);
-      if (lot.type === 'project' && team.projectLot?.toString() === lot._id.toString()) { team.projectLot = null; team.projectReserve = 0; }
+      if (lot.type === 'project' && team.projectLot?.toString() === lot._id.toString()) {
+        team.projectLot = null; team.projectReserve = 0;
+        // Refund the tech pack bought for this problem statement and remove it.
+        const { TechPack } = require('../models');
+        const pack = await TechPack.findOneAndDelete({ team: team._id, lot: lot._id });
+        if (pack) team.spent = Math.max(0, team.spent - pack.totalSpent);
+      }
       await team.save();
     }
   }

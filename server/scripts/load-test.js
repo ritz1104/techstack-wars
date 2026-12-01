@@ -191,7 +191,7 @@ async function main() {
 
     // Reset scenario 2: a full auction finishes, the admin resets, and runs it again.
     await runAuction(Math.max(5, Math.round(DURATION / 2)), 'First auction (will be reset)');
-    try { await api('admin', `/api/admin/batches/${batch._id}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 60 } }); } catch {}
+    try { await api('admin', `/api/admin/batches/${batch._id}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 60, autoBuyPacks: true } }); } catch {}
     await sleep(1000);
     console.log('Reset test: resetting a completed auction (with a running build sprint)…');
     await api('admin', resetUrl, { token: T, method: 'POST', body: {} });
@@ -215,7 +215,7 @@ async function main() {
     const late = await api('register', '/api/auth/register-team', { method: 'POST', body: { name: 'Late Lead', email: 'late@loadtest.local', password: 'password123', teamName: 'Late Team', batchCode: 'LOADTEST' } });
     try { await api('admin', `${sprintUrl}/start`, { token: T, method: 'POST', body: { durationMinutes: 60, graceMinutes: 10 } }); sprintChecks.push('Sprint started without confirming the team that has no problem statement'); }
     catch (e) { if (e.status !== 409 || !/Late Team/.test(e.message)) sprintChecks.push(`Expected 409 naming Late Team, got ${e.status} ${e.message}`); }
-    await api('admin', `${sprintUrl}/start`, { token: T, method: 'POST', body: { durationMinutes: 60, graceMinutes: 10, override: true } });
+    await api('admin', `${sprintUrl}/start`, { token: T, method: 'POST', body: { durationMinutes: 60, graceMinutes: 10, override: true, autoBuyPacks: true } });
     await sleep(2500);
     const students = browsers.filter(b => b.role !== 'admin');
     const notSwitched = students.filter(b => b.view?.ws?.batch?.phase !== 'build_sprint').length;
@@ -267,8 +267,10 @@ async function main() {
       const userCount = await db.collection('users').countDocuments({ team: team._id });
       if (team.name !== 'Late Team' && team.members.length !== 1 + MEMBERS_PER_TEAM || userCount !== team.members.length) problems.push(`${team.name}: ${team.members.length} members listed, ${userCount} users`);
       const won = timed.filter(a => a.state === 'sold' && String(a.winningTeam) === String(team._id));
-      const spent = won.reduce((s, a) => s + a.winningBid, 0);
-      if (spent !== team.spent) problems.push(`${team.name}: spent ${team.spent} but winning bids total ${spent}`);
+      const pack = await db.collection('techpacks').findOne({ team: team._id });
+      const spent = won.reduce((s, a) => s + a.winningBid, 0) + (pack?.totalSpent || 0);
+      if (spent !== team.spent) problems.push(`${team.name}: spent ${team.spent} but winning bids + tech pack total ${spent}`);
+      if (won.length && !pack?.requiredPurchasedAt) problems.push(`${team.name}: won a problem statement but has no required tech pack`);
       if (team.startingCredits - team.spent - team.projectReserve < 0) problems.push(`${team.name}: negative balance`);
       if (won.length && String(team.projectLot) !== String(won[0].lot)) problems.push(`${team.name}: projectLot mismatch`);
     }

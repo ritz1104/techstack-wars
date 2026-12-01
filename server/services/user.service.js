@@ -14,12 +14,14 @@ async function currentUser(userOrId) {
   let team = null;
   const teamId = user?.team ? String(user.team._id || user.team) : null;
   if (teamId) {
-    const [fresh, balance, members] = await Promise.all([
+    const { TechPack } = require('../models');
+    const [fresh, balance, members, pack] = await Promise.all([
       cached(`team:${teamId}`, () => Team.findById(teamId).populate('batch')),
       cached(`balance:${teamId}`, () => getTeamBalance(teamId)),
-      cached(`members:${teamId}`, () => User.find({ team: teamId }).select('name email role'), 30000)
+      cached(`members:${teamId}`, () => User.find({ team: teamId }).select('name email role'), 30000),
+      cached(`pack:${teamId}`, () => TechPack.findOne({ team: teamId }).select('requiredPurchasedAt'))
     ]);
-    if (fresh) team = { id: fresh._id, name: fresh.name, inviteCode: fresh.inviteCode, startingCredits: fresh.startingCredits, spent: fresh.spent, projectReserve: fresh.projectReserve, available: balance.available, batch: fresh.batch, members };
+    if (fresh) team = { id: fresh._id, name: fresh.name, inviteCode: fresh.inviteCode, startingCredits: fresh.startingCredits, spent: fresh.spent, projectReserve: fresh.projectReserve, available: balance.available, batch: fresh.batch, members, projectLot: fresh.projectLot || null, techPackDue: Boolean(fresh.projectLot) && !pack?.requiredPurchasedAt };
   }
   return { user, team };
 }

@@ -17,6 +17,8 @@ const evaluationRoutes = require('./evaluation.routes');
 const resourceRoutes = require('./resource.routes');
 const auctionSequenceRoutes = require('./auctionSequence.routes');
 const buildSprintRoutes = require('./buildSprint.routes');
+const catalogRoutes = require('./catalog.routes');
+const techPackRoutes = require('./techPack.routes');
 
 const router = express.Router();
 router.use('/auth', authRoutes);
@@ -27,6 +29,9 @@ router.use('/', auctionRoutes);
 router.use('/', bidRoutes);
 router.use('/bids', leaderboardRoutes);
 router.use('/admin/batches/:batchId/build-sprint', buildSprintRoutes.admin);
+router.use('/admin/batches/:batchId/catalog', catalogRoutes);
+router.use('/admin/batches/:batchId/tech-packs', techPackRoutes.admin);
+router.use('/team/tech-pack', techPackRoutes.team);
 router.use('/team', buildSprintRoutes.team);
 router.use('/admin', adminRoutes);
 router.use('/admin/batches', batchRoutes);

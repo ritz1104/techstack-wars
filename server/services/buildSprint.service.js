@@ -23,7 +23,7 @@ async function loadBatch(batchId) {
   return batch;
 }
 
-async function start(batchId, { durationMinutes = 180, graceMinutes = 10, override = false } = {}) {
+async function start(batchId, { durationMinutes = 180, graceMinutes = 10, override = false, autoBuyPacks = false } = {}) {
   const batch = await loadBatch(batchId);
   if (batch.status !== 'active') throw new ApiError(400, 'Activate the batch before starting the build sprint.');
   if (batch.phase === 'build_sprint') throw new ApiError(409, 'The build sprint is already running.');
@@ -35,7 +35,20 @@ async function start(batchId, { durationMinutes = 180, graceMinutes = 10, overri
   const withoutProject = await Team.find({ batch: batch._id, projectLot: null }).select('name');
   if (withoutProject.length && !override) {
     const error = new ApiError(409, `${withoutProject.length} team(s) have no problem statement: ${withoutProject.map(team => team.name).join(', ')}. Start anyway?`);
-    error.needsOverride = true;
+    error.needsOverride = 'teams';
+    throw error;
+  }
+  // Compulsory tech pack: every team that won a problem statement must own its required pack.
+  const techPack = require('./techPack.service');
+  let unpaid = await techPack.missing(batch._id);
+  if (unpaid.length && autoBuyPacks) {
+    await techPack.buyMissingForAll(batch._id);
+    unpaid = await techPack.missing(batch._id);
+    if (unpaid.length) throw new ApiError(400, `Could not buy the required pack for: ${unpaid.map(t => t.name).join(', ')} (not enough credits). Fix their wallets or reopen their lots first.`);
+  }
+  if (unpaid.length) {
+    const error = new ApiError(409, `${unpaid.length} team(s) have not bought their required tech pack: ${unpaid.map(t => t.name).join(', ')}. Buy it for them automatically and start?`);
+    error.needsOverride = 'packs';
     throw error;
   }
   const now = new Date();
@@ -86,11 +99,15 @@ function batchView(batch) {
 }
 
 async function resourcesFor(team) {
-  const [lots, allocations] = await Promise.all([
+  const { TechPack } = require('../models');
+  const [lots, allocations, pack] = await Promise.all([
     AuctionLot.find({ batch: team.batch, winningTeam: team._id, type: { $ne: 'project' } }).select('title type category description included winningBid'),
-    ResourceAllocation.find({ team: team._id, status: 'allocated' }).populate('resource', 'name category description usageLimits documentationUrl activationInstructions')
+    ResourceAllocation.find({ team: team._id, status: 'allocated' }).populate('resource', 'name category description usageLimits documentationUrl activationInstructions'),
+    TechPack.findOne({ team: team._id })
   ]);
+  const packItems = pack ? [...(pack.requiredPurchasedAt ? pack.requiredItems : []), ...pack.optionalItems] : [];
   return [
+    ...packItems.map(item => ({ id: `pack-${item.name}`, name: item.name, type: 'tech-pack', category: item.need === 'Must' ? 'Required tech pack' : 'Optional add-on', description: item.need === 'Must' ? 'Part of your required tech stack pack' : 'Optional add-on you bought', price: item.price })),
     ...lots.map(lot => ({ id: lot._id, name: lot.title, type: lot.type, category: lot.category, description: lot.included || lot.description, price: lot.winningBid })),
     ...allocations.filter(a => a.resource).map(a => ({ id: a._id, name: a.resource.name, type: 'resource', category: a.resource.category, description: a.resource.description, usageLimits: a.resource.usageLimits, documentationUrl: a.resource.documentationUrl, activationInstructions: a.resource.activationInstructions, price: a.finalizedBid }))
   ];
@@ -100,10 +117,12 @@ async function resourcesFor(team) {
 async function workspace(teamId) {
   const team = await Team.findById(teamId).populate('batch').populate('projectLot');
   if (!team) throw new ApiError(400, 'Your account is not linked to a team.');
-  const [resources, submission, members] = await Promise.all([
+  const techPack = require('./techPack.service');
+  const [resources, submission, members, pack] = await Promise.all([
     resourcesFor(team),
     Submission.findOne({ batch: team.batch?._id, team: team._id }).select('-revisions'),
-    User.find({ team: team._id }).select('name role')
+    User.find({ team: team._id }).select('name role'),
+    techPack.status(team._id)
   ]);
   const lot = team.projectLot;
   return {
@@ -111,6 +130,7 @@ async function workspace(teamId) {
     team: { id: team._id, name: team.name, members },
     project: lot ? { id: lot._id, title: lot.title, problemStatementId: lot.problemStatementId, category: lot.category, difficulty: lot.difficulty, description: lot.description, users: lot.users, mvp: lot.mvp, flow: lot.flow, hardPart: lot.hardPart, demoScript: lot.demoScript, techItems: lot.techItems, minimumBuy: lot.minimumBuy, winningBid: lot.winningBid, organization: lot.organization, sourceUrl: lot.sourceUrl } : null,
     resources,
+    techPack: pack,
     submission
   };
 }
@@ -118,6 +138,7 @@ async function workspace(teamId) {
 // Admin overview: one row per team with their challenge and submission progress.
 async function progress(batchId) {
   const batch = await loadBatch(batchId);
+  const packs = await require('./techPack.service').statusByTeam(batch._id);
   const [teams, submissions, sequence] = await Promise.all([
     Team.find({ batch: batch._id }).populate('projectLot', 'title problemStatementId').populate('leader', 'name').sort({ name: 1 }),
     Submission.find({ batch: batch._id }).select('-revisions'),
@@ -132,6 +153,7 @@ async function progress(batchId) {
       return {
         id: team._id, name: team.name, leader: team.leader?.name || '—', members: team.members.length,
         project: team.projectLot ? `${team.projectLot.title}` : null,
+        techPack: team.projectLot ? { purchased: Boolean(packs.get(String(team._id))?.requiredPurchasedAt), auto: Boolean(packs.get(String(team._id))?.autoPurchased), total: packs.get(String(team._id))?.totalSpent || 0 } : null,
         submission: s ? { status: s.status, projectName: s.projectName, githubUrl: s.githubUrl, deployedUrl: s.deployedUrl, demoVideoUrl: s.demoVideoUrl, updatedAt: s.updatedAt, finalSubmittedAt: s.finalSubmittedAt } : null
       };
     })
