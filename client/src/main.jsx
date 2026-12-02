@@ -35,7 +35,9 @@ function App() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [adminSummary, setAdminSummary] = useState(null);
   const [batches, setBatches] = useState([]);
-  const [selectedBatchId, setSelectedBatchId] = useState('');
+  // Remembered per browser so a reload keeps the admin on the batch they are running.
+  const [selectedBatchId, setSelectedBatchIdState] = useState(() => { try { return localStorage.getItem('tsw_admin_batch') || ''; } catch { return ''; } });
+  const setSelectedBatchId = useCallback((id) => { setSelectedBatchIdState(id); try { localStorage.setItem('tsw_admin_batch', id || ''); } catch { /* storage optional */ } }, []);
   const [problemStatements, setProblemStatements] = useState([]);
   const [problemOrder, setProblemOrder] = useState([]);
   const [timedAuctions, setTimedAuctions] = useState([]);
@@ -137,9 +139,13 @@ function App() {
           if (me.user.role === 'admin') {
             const batchData = await api('/api/admin/batches', { token });
             setBatches(batchData.batches || []);
-            const batchId = selectedBatchId || batchData.batches?.[0]?._id;
+            const list = batchData.batches || [];
+            // Default to the newest active batch (where the event is running), not the oldest one.
+            const newestFirst = [...list].reverse();
+            const fallback = (newestFirst.find(batch => batch.status === 'active') || newestFirst.find(batch => batch.status !== 'archived') || newestFirst[0])?._id;
+            const batchId = list.some(batch => batch._id === selectedBatchId) ? selectedBatchId : fallback;
             if (batchId) {
-              if (!selectedBatchId) setSelectedBatchId(batchId);
+              if (batchId !== selectedBatchId) setSelectedBatchId(batchId);
               const [summary, scopedLots, scopedBids, scopedTeams, statements, auctions] = await Promise.all([
                 api(`/api/admin/batches/${batchId}/summary`, { token }),
                 api(`/api/admin/batches/${batchId}/lots`, { token }),
@@ -432,7 +438,7 @@ function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20}/></button><div className="breadcrumb">ARENA <ChevronRight size={13}/> <span>{activeView === 'overview' ? 'OVERVIEW' : activeView.replace('-', ' ').toUpperCase()}</span></div></div><div className="topbar-right"><div className={`sync-status ${liveConnected ? '' : 'sync-offline'}`}><span className="live-dot"/> {liveConnected ? 'LIVE' : 'RECONNECTING'}</div><button className={`icon-button refresh-button ${refreshing ? 'spin' : ''}`} title="Refresh data" onClick={() => loadData(true)}><RefreshCw size={16}/></button><div className="topbar-divider"/><div className="profile-menu-wrap"><button className="top-user profile-menu-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen(open => !open)}><div className="avatar avatar-small">{user.name?.slice(0,1).toUpperCase()}</div><div><strong>{user.name}</strong><span>{team?.name || (isAdmin ? 'Control room' : 'No team')}</span></div><ChevronDown size={14}/></button>{profileMenuOpen && <div className="profile-menu"><button onClick={logout}><LogOut size={15}/> Log out</button></div>}</div></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20}/></button><div className="breadcrumb">ARENA <ChevronRight size={13}/> <span>{activeView === 'overview' ? 'OVERVIEW' : activeView.replace('-', ' ').toUpperCase()}</span></div>{isAdmin && batches.length > 0 && <label className="topbar-batch" title="Every page shows this batch's auction, bids, teams and leaderboard">BATCH<select value={selectedBatchId} onChange={e => setSelectedBatchId(e.target.value)}>{batches.map(batch => <option key={batch._id} value={batch._id}>{batch.code} · {batch.status}</option>)}</select></label>}</div><div className="topbar-right"><div className={`sync-status ${liveConnected ? '' : 'sync-offline'}`}><span className="live-dot"/> {liveConnected ? 'LIVE' : 'RECONNECTING'}</div><button className={`icon-button refresh-button ${refreshing ? 'spin' : ''}`} title="Refresh data" onClick={() => loadData(true)}><RefreshCw size={16}/></button><div className="topbar-divider"/><div className="profile-menu-wrap"><button className="top-user profile-menu-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen(open => !open)}><div className="avatar avatar-small">{user.name?.slice(0,1).toUpperCase()}</div><div><strong>{user.name}</strong><span>{team?.name || (isAdmin ? 'Control room' : 'No team')}</span></div><ChevronDown size={14}/></button>{profileMenuOpen && <div className="profile-menu"><button onClick={logout}><LogOut size={15}/> Log out</button></div>}</div></div></header>
       <div className="page-content">
         {!isAdmin && team?.packsMissing?.length > 0 && activeView !== 'build' && <button className="live-banner live-banner-warn" onClick={() => setActiveView('build')}><span className="live-dot"/><strong>PACKS REQUIRED</strong><span>{isLeader ? 'Buy' : 'Your lead must buy'} a pack in: {team.packsMissing.join(', ')} before the build sprint.</span><span className="live-banner-cta">{isLeader ? 'Open store' : 'View'} <ArrowRight size={14}/></span></button>}
         {!isAdmin && workspace?.batch?.phase === 'build_sprint' && activeView !== 'build' && <button className="live-banner" onClick={() => setActiveView('build')}><span className="live-dot"/><strong>BUILD SPRINT LIVE</strong><span>{fmtDuration(new Date(workspace.batch.buildSprintDeadline).getTime() - auctionNow)} left{workspace.project ? ` · ${workspace.project.title}` : ''}</span><span className="live-banner-cta">Open workspace <ArrowRight size={14}/></span></button>}

@@ -105,3 +105,9 @@
 .pack-confirm{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid rgba(216,255,69,.4);border-radius:10px;color:var(--soft);line-height:1.45}
 .pack-confirm input{accent-color:var(--lime);margin-top:3px;flex:none}
 .grow-input{flex:1;min-width:200px}
+
+/* Admin batch switcher in the top bar: every page follows this batch. */
+.topbar-left{min-width:0}
+.topbar-batch{display:flex;align-items:center;gap:8px;margin-left:18px;font:9px var(--mono);letter-spacing:.12em;color:var(--muted)}
+.topbar-batch select{background:var(--panel-2);color:#f0f0e8;border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:11px var(--mono);letter-spacing:.04em;max-width:170px}
+@media (max-width:640px){.topbar-batch{margin-left:8px;gap:0;font-size:0}.topbar-batch select{max-width:110px}}
