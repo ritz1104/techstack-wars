@@ -32,4 +32,9 @@ async function assignLot(req, res) {
   res.json({ message: `${result.lot} assigned to ${result.team} for ${result.price} TC.`, ...result });
 }
 
-module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot, assignLot };
+async function swapProjects(req, res) {
+  const result = await require('../services/packStore.service').swapProjects({ batchId: req.params.batchId, teamAId: req.body.teamAId, teamBId: req.body.teamBId, refundPacks: Boolean(req.body.refundPacks) });
+  res.json(result);
+}
+
+module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot, assignLot, swapProjects };

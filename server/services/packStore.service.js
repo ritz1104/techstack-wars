@@ -206,4 +206,53 @@ async function adminOverview(batchId) {
   };
 }
 
-module.exports = { requiredFor, cheapestCost, buy, storeFor, missingTeams, autoBuyMissing, refundTeam, loadDefaults, adminOverview, PURCHASE_PHASES };
+// Admin: two teams swap problem statements. Each keeps what it paid (the price follows the
+// team). Packs are either kept and re-counted against the new requirements, or refunded so
+// both teams shop again. Refused once either team has locked its final submission.
+async function swapProjects({ batchId, teamAId, teamBId, refundPacks = false }) {
+  if (!mongoose.isValidObjectId(teamAId) || !mongoose.isValidObjectId(teamBId) || String(teamAId) === String(teamBId)) throw new ApiError(400, 'Pick two different teams.');
+  const { Submission, AuctionSequence } = require('../models');
+  return inTransaction(async session => {
+    const teams = await Team.find({ _id: { $in: [teamAId, teamBId] }, batch: batchId }).session(session);
+    const a = teams.find(t => String(t._id) === String(teamAId));
+    const b = teams.find(t => String(t._id) === String(teamBId));
+    if (!a || !b) throw new ApiError(404, 'Both teams must be in this batch.');
+    for (const team of [a, b]) if (!team.projectLot) throw new ApiError(400, `${team.name} has no problem statement to swap. Use "Assign to team" instead.`);
+    if (await Submission.exists({ team: { $in: [a._id, b._id] }, finalSubmittedAt: { $ne: null } }).session(session)) throw new ApiError(400, 'One of these teams has already locked its final submission.');
+    const [lotA, lotB] = await Promise.all([AuctionLot.findById(a.projectLot).session(session), AuctionLot.findById(b.projectLot).session(session)]);
+    if (!lotA || !lotB) throw new ApiError(404, 'Problem statement not found.');
+    const paidA = lotA.winningBid || 0;
+    const paidB = lotB.winningBid || 0;
+    let refunded = { [a._id]: 0, [b._id]: 0 };
+    if (refundPacks) {
+      for (const team of [a, b]) { refunded[team._id] = await refundTeam(team._id, session); team.spent = Math.max(0, team.spent - refunded[team._id]); }
+    } else {
+      await PackPurchase.updateMany({ team: a._id }, { $set: { projectLot: lotB._id } }, { session });
+      await PackPurchase.updateMany({ team: b._id }, { $set: { projectLot: lotA._id } }, { session });
+    }
+    a.projectLot = lotB._id;
+    b.projectLot = lotA._id;
+    const storePacks = await Pack.find({ batch: batchId, active: true }).session(session);
+    const result = {};
+    for (const [team, lot] of [[a, lotB], [b, lotA]]) {
+      const owned = await PackPurchase.find({ team: team._id }).session(session);
+      const have = new Set(owned.map(p => p.category));
+      const missing = requiredFor(lot).filter(category => !have.has(category));
+      const reserve = cheapestCost(storePacks, missing).total;
+      const free = team.startingCredits - team.spent - await leadReserve(team._id, session);
+      if (free < reserve) throw new ApiError(400, `${team.name} cannot afford the packs ${lot.title} still needs (${missing.join(', ')}: ${reserve} TC, it has ${free} TC). Tick "refund packs" so both teams can shop again.`);
+      team.projectReserve = reserve;
+      await team.save({ session });
+      result[team.name] = { problem: lot.title, missing, refunded: refunded[team._id] };
+    }
+    // The lot records follow their new owner, with the price that owner paid.
+    await AuctionLot.updateOne({ _id: lotA._id }, { $set: { winningTeam: b._id, currentLeaderTeam: b._id, winningBid: paidB, currentBid: paidB } }, { session });
+    await AuctionLot.updateOne({ _id: lotB._id }, { $set: { winningTeam: a._id, currentLeaderTeam: a._id, winningBid: paidA, currentBid: paidA } }, { session });
+    for (const [lot, team, paid] of [[lotA, b, paidB], [lotB, a, paidA]]) {
+      await AuctionSequence.updateOne({ batch: batchId }, { $set: { 'completedResults.$[r].winningTeam': team._id, 'completedResults.$[r].winningBid': paid } }, { arrayFilters: [{ 'r.lot': lot._id }], session });
+    }
+    return { teams: result, message: `${a.name} now builds ${lotB.title}; ${b.name} now builds ${lotA.title}.${refundPacks ? ' Their packs were refunded.' : ''}` };
+  });
+}
+
+module.exports = { swapProjects, requiredFor, cheapestCost, buy, storeFor, missingTeams, autoBuyMissing, refundTeam, loadDefaults, adminOverview, PURCHASE_PHASES };

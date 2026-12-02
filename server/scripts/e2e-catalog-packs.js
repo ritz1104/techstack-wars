@@ -160,6 +160,19 @@ async function main() {
     const again = await api(`/api/admin/batches/${B}/lots/${unsold._id}/assign`, { token: T, method: 'POST', body: { teamId: A.team.id } });
     const meD = (await api('/api/auth/me', { token: D.token })).data.team;
     check('Admin can assign an unsold problem statement to a team without one (price checked, no double assign)', tooDear.status === 400 && assigned.status === 200 && again.status === 400 && String(meD.projectLot?._id || meD.projectLot) === String(unsold._id) && meD.spent === 0, JSON.stringify({ tooDear: tooDear.data.message, assigned: assigned.data.message, again: again.data.message, lot: meD.projectLot }));
+    // Two teams can trade problem statements.
+    const me = async t => (await api('/api/auth/me', { token: t.token })).data.team;
+    const lotId = t => String(t.projectLot?._id || t.projectLot);
+    const [b0, c0] = [await me(Bt), await me(C)];
+    const swap = await api(`/api/admin/batches/${B}/swap-projects`, { token: T, method: 'POST', body: { teamAId: Bt.team.id, teamBId: C.team.id } });
+    const [b1, c1] = [await me(Bt), await me(C)];
+    check('Swap: two teams trade problem statements, each keeps what it paid, packs kept', swap.status === 200 && lotId(b1) === lotId(c0) && lotId(c1) === lotId(b0) && b1.spent === b0.spent && c1.spent === c0.spent, JSON.stringify({ msg: swap.data.message, b0: lotId(b0), c1: lotId(c1), spent: [b0.spent, b1.spent] }));
+    const lockedSwap = await api(`/api/admin/batches/${B}/swap-projects`, { token: T, method: 'POST', body: { teamAId: A.team.id, teamBId: C.team.id } });
+    check('Swap refused when a team has locked its final submission', lockedSwap.status === 400 && /locked its final submission/.test(lockedSwap.data.message), JSON.stringify(lockedSwap.data));
+    const refundSwap = await api(`/api/admin/batches/${B}/swap-projects`, { token: T, method: 'POST', body: { teamAId: Bt.team.id, teamBId: D.team.id, refundPacks: true } });
+    const [b2, d2] = [await me(Bt), await me(D)];
+    const bStore = (await api('/api/team/packs', { token: Bt.token })).data;
+    check('Swap with "refund packs" returns pack credits so both teams shop again', refundSwap.status === 200 && lotId(b2) === lotId(meD) && lotId(d2) === lotId(b1) && b2.spent < b1.spent && ((bStore.store || bStore).owned || []).length === 0, JSON.stringify({ msg: refundSwap.data.message, spent: [b1.spent, b2.spent] }));
     check('No server errors logged', !errors.some(line => line.includes('[error]')), errors.join('').slice(0, 400));
   } finally {
     server.kill();
