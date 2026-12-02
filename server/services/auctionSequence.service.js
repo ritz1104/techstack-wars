@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const { AuctionSequence, AuctionLot, TimedAuction, Team, Batch, Bid } = require('../models');
 const ApiError = require('../utils/ApiError');
 
+const LIVE_LOT_FIELDS = 'title description problemStatementId category difficulty type minimumBuy openingBid currentBid currentLeaderTeam mvp';
 const sequenceStates = ['draft', 'active', 'paused', 'cancelled', 'completed'];
 
 function integer(value, name, min, max) {
@@ -19,7 +20,7 @@ async function get(batchId) {
       path: 'currentAuction',
       populate: {
         path: 'lot',
-        select: 'title description problemStatementId category difficulty minimumBuy openingBid currentBid currentLeaderTeam mvp',
+        select: LIVE_LOT_FIELDS,
         populate: { path: 'currentLeaderTeam', select: 'name' }
       }
     })
@@ -27,15 +28,21 @@ async function get(batchId) {
     .populate('completedResults.lot', 'title problemStatementId')
     .populate('completedResults.winningTeam', 'name');
   const eligibleTeams = await Team.countDocuments({ batch: batchId, projectLot: null });
-  // serverTime lets every browser correct for a wrong phone/laptop clock, so all
-  // students see the same countdown.
-  if (!sequence) return { sequence: null, eligibleTeams, serverTime: Date.now() };
+  // A single item auctioned from the Timed auctions panel (outside the sequence) is shown on
+  // the same live screen, so students see every running auction in one place.
+  const sequenceLive = ['active', 'paused'].includes(sequence?.currentAuction?.state);
+  const standalone = sequenceLive ? null : await TimedAuction.findOne({ batch: batchId, sequence: null, state: { $in: ['active', 'paused', 'finalizing'] } })
+    .sort({ startsAt: -1 })
+    .populate({ path: 'lot', select: LIVE_LOT_FIELDS, populate: { path: 'currentLeaderTeam', select: 'name' } });
+  const live = sequenceLive ? sequence.currentAuction : standalone;
   let currentBids = [];
-  if (sequence.currentAuction?._id) {
-    const bids = await Bid.find({ auction: sequence.currentAuction._id }).sort({ createdAt: -1 }).limit(10).populate('team', 'name');
+  if (live?._id) {
+    const bids = await Bid.find({ auction: live._id }).sort({ createdAt: -1 }).limit(10).populate('team', 'name');
     currentBids = bids.map(bid => ({ id: bid._id, team: bid.team?.name || 'Team', teamId: bid.team?._id || null, amount: bid.amount, createdAt: bid.createdAt }));
   }
-  return { sequence, eligibleTeams, currentBids, serverTime: Date.now() };
+  // serverTime lets every browser correct for a wrong phone/laptop clock, so all
+  // students see the same countdown.
+  return { sequence: sequence || null, standaloneAuction: standalone || null, eligibleTeams, currentBids, serverTime: Date.now() };
 }
 
 async function configure({ batchId, createdBy, lotOrder, ...input }) {

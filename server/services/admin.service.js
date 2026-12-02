@@ -1,6 +1,6 @@
 'use strict';
 
-const { AuctionLot, Team, Bid, User } = require('../models');
+const { AuctionLot, Team, Bid, User, TimedAuction } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { presentLot } = require('./auction.service');
 const batchService = require('./batch.service');
@@ -9,6 +9,11 @@ async function closeLot(id) {
   const lot = await AuctionLot.findById(id);
   if (!lot) throw new ApiError(404, 'Auction item not found.');
   if (lot.status === 'closed') throw new ApiError(400, 'This lot is already closed.');
+  // A running auction owns this lot: closing it by hand would later be finalized again and
+  // charge the winner twice. Sequence auctions are controlled from the live auction panel.
+  const running = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['scheduled', 'active', 'paused', 'finalizing'] } });
+  if (running?.sequence && running.state !== 'scheduled') throw new ApiError(400, 'This problem statement is in the running live auction. Use the live auction controls (pause or cancel) instead.');
+  if (running) await TimedAuction.updateOne({ _id: running._id }, { $set: { state: 'cancelled', closedAt: new Date() } });
   lot.status = 'closed';
   if (lot.currentLeaderTeam) {
     const team = await Team.findById(lot.currentLeaderTeam);

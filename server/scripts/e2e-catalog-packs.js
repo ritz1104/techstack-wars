@@ -73,8 +73,23 @@ async function main() {
     const [A, Bt, C] = [await reg('A'), await reg('B'), await reg('C')];
     const member = (await api('/api/auth/join-team', { method: 'POST', body: { name: 'Member', email: 'm@e2e.local', password: 'password123', inviteCode: A.team.inviteCode } })).data;
     const ps = id => lots.find(l => l.problemStatementId === id);
-    const win = async (team, lot, amount) => { await api(`/api/lots/${lot._id}/bid`, { token: team.token, method: 'POST', body: { amount } }); return api(`/api/admin/batches/${B}/lots/${lot._id}/close`, { token: T, method: 'POST', body: {} }); };
-    await win(A, ps('CIVICFIX'), 30);
+    // Bidding is only possible while the item's auction is running.
+    const early = await api(`/api/lots/${ps('CIVICFIX')._id}/bid`, { token: A.token, method: 'POST', body: { amount: 30 } });
+    const waitingLot = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.problemStatementId === 'CIVICFIX');
+    check('No bids before the auction for that item starts; card shows NOT STARTED', early.status === 400 && /has not started/.test(early.data.message) && waitingLot.auctionState === 'waiting', JSON.stringify({ status: early.status, msg: early.data.message, state: waitingLot?.auctionState }));
+    const runAuction = async (lot, amount) => {
+      const made = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: lot._id, durationSeconds: 300, startingBid: Math.min(amount, lot.openingBid) } });
+      return api(`/api/admin/batches/${B}/timed-auctions/${made.data.auction._id}/start`, { token: T, method: 'POST', body: {} });
+    };
+    const win = async (team, lot, amount) => { await runAuction(lot, amount); const bid = await api(`/api/lots/${lot._id}/bid`, { token: team.token, method: 'POST', body: { amount } }); if (bid.status >= 300) check(`Bid on ${lot.title}`, false, JSON.stringify(bid.data)); return api(`/api/admin/batches/${B}/lots/${lot._id}/close`, { token: T, method: 'POST', body: {} }); };
+    await runAuction(ps('CIVICFIX'), 30);
+    const liveView = (await api(`/api/batches/${B}/problem-auction`, { token: A.token })).data;
+    const liveLot = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.problemStatementId === 'CIVICFIX');
+    check('A single-item auction shows on the Live auction screen and the card shows LIVE', liveView.standaloneAuction?.lot?.problemStatementId === 'CIVICFIX' && liveLot.auctionState === 'live', JSON.stringify({ standalone: liveView.standaloneAuction?.lot?.title, state: liveLot?.auctionState }));
+    await api(`/api/lots/${ps('CIVICFIX')._id}/bid`, { token: A.token, method: 'POST', body: { amount: 30 } });
+    const closedCivic = await api(`/api/admin/batches/${B}/lots/${ps('CIVICFIX')._id}/close`, { token: T, method: 'POST', body: {} });
+    const afterClose = (await api(`/api/batches/${B}/problem-auction`, { token: A.token })).data;
+    check('Closing the lot by hand ends its auction (no double charge later)', closedCivic.status === 200 && !afterClose.standaloneAuction, JSON.stringify(closedCivic.data).slice(0, 200));
     await win(Bt, ps('SKILLSWAP'), 20);
     await win(C, ps('TRUSTCERT'), 25);
     let meA = (await api('/api/auth/me', { token: A.token })).data.team;

@@ -1,6 +1,6 @@
 'use strict';
 
-const { AuctionLot } = require('../models');
+const { AuctionLot, TimedAuction } = require('../models');
 const { projectLots, techLots } = require('../constants/catalog');
 const auctionStatus = require('../constants/auctionStatus');
 
@@ -16,8 +16,17 @@ function presentLot(lot) {
 async function listLots(batchId = null) {
   if (!batchId) batchId = (await require('./batch.service').getDefaultBatch())._id;
   const query = batchId ? { batch: batchId } : {};
-  const lots = await AuctionLot.find(query).populate('currentLeaderTeam', 'name').populate('winningTeam', 'name').sort({ type: 1, order: 1, createdAt: 1 });
-  return lots.map(presentLot);
+  const [lots, running] = await Promise.all([
+    AuctionLot.find(query).populate('currentLeaderTeam', 'name').populate('winningTeam', 'name').sort({ type: 1, order: 1, createdAt: 1 }),
+    TimedAuction.find({ ...query, state: { $in: ['scheduled', 'active', 'paused', 'finalizing'] } }).select('lot state deadline').lean()
+  ]);
+  // "open" only means not sold yet; auctionState says whether bidding is actually running.
+  const byLot = new Map(running.map(auction => [String(auction.lot), auction]));
+  return lots.map(lot => {
+    const auction = byLot.get(String(lot._id));
+    const auctionState = lot.status !== 'open' ? 'closed' : auction?.state === 'active' ? 'live' : auction?.state === 'paused' ? 'paused' : auction?.state === 'finalizing' ? 'closing' : 'waiting';
+    return { ...presentLot(lot), auctionState, auctionDeadline: auction?.state === 'active' ? auction.deadline : null };
+  });
 }
 
 async function seedLots(batchId = null) {

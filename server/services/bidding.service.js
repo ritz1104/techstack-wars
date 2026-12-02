@@ -17,6 +17,9 @@ async function placeBid({ userId, teamId, lotId, amount }) {
       if (!lot) throw new ApiError(404, 'Auction item not found.');
       if (lot.status !== 'open') throw new ApiError(400, 'This auction lot is closed.');
       const timedAuction = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['scheduled', 'active', 'paused'] } }).session(session);
+      // Bids are only accepted while an auction for this item is running: no bidding on a lot
+      // just because it is "open" before the instructor starts its live auction.
+      if (!timedAuction) throw new ApiError(400, 'Bidding has not started for this item. Wait for your instructor to start its live auction.');
       if (timedAuction) {
         if (timedAuction.state !== 'active') throw new ApiError(400, 'This timed auction is not accepting bids.');
         if (!timedAuction.deadline || timedAuction.deadline <= new Date()) throw new ApiError(400, 'The auction deadline has passed.');
