@@ -11,5 +11,6 @@ const controller = require('../controllers/bid.controller');
 const router = express.Router();
 
 router.post('/lots/:id/bid', auth, requireLeader, bidRateLimit, validate(bidBody), asyncHandler(controller.place));
+router.post('/lots/:id/buy', auth, requireLeader, bidRateLimit, asyncHandler(controller.buy));
 
 module.exports = router;

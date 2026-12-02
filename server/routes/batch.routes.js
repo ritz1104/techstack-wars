@@ -18,6 +18,7 @@ router.post('/:batchId/lots/:lotId/close', asyncHandler(controller.closeLot));
 router.post('/:batchId/lots/:lotId/reopen', asyncHandler(controller.reopenLot));
 router.post('/:batchId/lots/:lotId/assign', asyncHandler(controller.assignLot));
 router.post('/:batchId/swap-projects', asyncHandler(controller.swapProjects));
+router.post('/:batchId/resources-unlock', asyncHandler(controller.unlockResources));
 router.post('/:batchId/auction/reset', asyncHandler(controller.reset));
 
 module.exports = router;

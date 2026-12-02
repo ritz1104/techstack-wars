@@ -37,4 +37,12 @@ async function swapProjects(req, res) {
   res.json(result);
 }
 
-module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot, assignLot, swapProjects };
+async function unlockResources(req, res) {
+  const { Batch } = require('../models');
+  const unlocked = req.body.unlocked !== false;
+  const batch = await Batch.findByIdAndUpdate(req.params.batchId, { $set: { resourcesUnlocked: unlocked } }, { new: true });
+  if (!batch) throw new ApiError(404, 'Batch not found.');
+  res.json({ message: unlocked ? 'Tech & resources and the pack store are open to buy now.' : 'Buying is locked again until the problem-statement auction ends.', resourcesUnlocked: batch.resourcesUnlocked });
+}
+
+module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot, assignLot, swapProjects, unlockResources };

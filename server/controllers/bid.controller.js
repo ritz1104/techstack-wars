@@ -7,4 +7,9 @@ async function place(req, res) {
   res.status(201).json({ message: 'Bid placed successfully.', ...result });
 }
 
-module.exports = { place };
+async function buy(req, res) {
+  const result = await biddingService.buyNow({ userId: req.user._id, teamId: req.user.team._id || req.user.team, lotId: req.params.id });
+  res.status(201).json({ message: `You bought ${result.title} for ${result.price} TC.`, ...result });
+}
+
+module.exports = { place, buy };

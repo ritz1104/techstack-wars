@@ -23,6 +23,8 @@ const batchSchema = new mongoose.Schema({
   judgingDeadline: Date,
   resultsPublishedAt: Date,
   allowLateSubmissions: { type: Boolean, default: false },
+  // Admin override: open resource/tech buying and the pack store before every problem statement is sold.
+  resourcesUnlocked: { type: Boolean, default: false },
   autoAdvancePhase: { type: Boolean, default: false }
 }, { timestamps: true });
 

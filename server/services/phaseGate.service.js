@@ -1,6 +1,6 @@
 'use strict';
 
-const { AuctionSequence, AuctionLot, TimedAuction, Team } = require('../models');
+const { AuctionSequence, AuctionLot, TimedAuction, Team, Batch } = require('../models');
 const ApiError = require('../utils/ApiError');
 
 const LOCKED_MESSAGE = 'Resource and tech bidding and the pack store open after the problem-statement auction ends, so every team knows its challenge first.';
@@ -9,6 +9,8 @@ const LOCKED_MESSAGE = 'Resource and tech bidding and the pack store open after 
 // Without a sequence (problem statements auctioned one by one), it is finished once no
 // problem-statement auction is running and every team has a problem or none are left unsold.
 async function problemAuctionStatus(batchId) {
+  const batch = await Batch.findById(batchId).select('resourcesUnlocked').lean();
+  if (batch?.resourcesUnlocked) return { finished: true, manual: true };
   const sequence = await AuctionSequence.findOne({ batch: batchId }).select('status').lean();
   if (sequence) {
     if (['completed', 'cancelled'].includes(sequence.status)) return { finished: true };
