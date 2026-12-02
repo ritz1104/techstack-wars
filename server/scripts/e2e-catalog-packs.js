@@ -152,6 +152,14 @@ async function main() {
     // ---- Reset ----
     await api(`/api/admin/batches/${B}/build-sprint/end`, { token: T, method: 'POST', body: {} });
     check('Reset is refused once a final submission is locked', (await api(`/api/admin/batches/${B}/auction/reset`, { token: T, method: 'POST', body: {} })).status === 409);
+    // An unsold problem statement can be handed to the team that has none.
+    const D = await reg('D');
+    const unsold = (await api(`/api/admin/batches/${B}/lots`, { token: T })).data.lots.find(l => l.type === 'project' && !l.winningTeam);
+    const tooDear = await api(`/api/admin/batches/${B}/lots/${unsold._id}/assign`, { token: T, method: 'POST', body: { teamId: D.team.id, price: 95 } });
+    const assigned = await api(`/api/admin/batches/${B}/lots/${unsold._id}/assign`, { token: T, method: 'POST', body: { teamId: D.team.id, price: 0 } });
+    const again = await api(`/api/admin/batches/${B}/lots/${unsold._id}/assign`, { token: T, method: 'POST', body: { teamId: A.team.id } });
+    const meD = (await api('/api/auth/me', { token: D.token })).data.team;
+    check('Admin can assign an unsold problem statement to a team without one (price checked, no double assign)', tooDear.status === 400 && assigned.status === 200 && again.status === 400 && String(meD.projectLot?._id || meD.projectLot) === String(unsold._id) && meD.spent === 0, JSON.stringify({ tooDear: tooDear.data.message, assigned: assigned.data.message, again: again.data.message, lot: meD.projectLot }));
     check('No server errors logged', !errors.some(line => line.includes('[error]')), errors.join('').slice(0, 400));
   } finally {
     server.kill();

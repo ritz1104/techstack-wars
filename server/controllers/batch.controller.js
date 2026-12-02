@@ -27,4 +27,9 @@ async function reopenLot(req, res) {
   res.json({ message: 'Lot reopened.', lot: await adminService.reopenLot(lot._id) });
 }
 
-module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot };
+async function assignLot(req, res) {
+  const result = await adminService.assignLot({ batchId: req.params.batchId, lotId: req.params.lotId, teamId: req.body.teamId, price: req.body.price });
+  res.json({ message: `${result.lot} assigned to ${result.team} for ${result.price} TC.`, ...result });
+}
+
+module.exports = { list, create, get, update, summary, reset, lots, closeLot, reopenLot, assignLot };

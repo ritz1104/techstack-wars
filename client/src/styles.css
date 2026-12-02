@@ -111,3 +111,4 @@
 .topbar-batch{display:flex;align-items:center;gap:8px;margin-left:18px;font:9px var(--mono);letter-spacing:.12em;color:var(--muted)}
 .topbar-batch select{background:var(--panel-2);color:#f0f0e8;border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:11px var(--mono);letter-spacing:.04em;max-width:170px}
 @media (max-width:640px){.topbar-batch{margin-left:8px;gap:0;font-size:0}.topbar-batch select{max-width:110px}}
+.assign-controls{margin-top:8px;flex-wrap:wrap}.assign-controls select{max-width:220px}.assign-controls input{width:110px}
