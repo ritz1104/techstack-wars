@@ -21,7 +21,7 @@ const previews = new Map();
 
 const PROBLEM_COLUMNS = ['problemStatementId', 'title', 'description', 'openingBid', 'requiredCategories', 'minimumBuy', 'techItems', 'category', 'difficulty', 'organization', 'sourceUrl', 'sourceEdition', 'users', 'mvp', 'flow', 'hardPart', 'demoScript', 'order'];
 const PROBLEM_REQUIRED = ['problemStatementId', 'title', 'description', 'openingBid'];
-const TECH_COLUMNS = ['title', 'type', 'openingBid', 'category', 'description', 'contents', 'accessUrl', 'accessInstructions', 'slug', 'order'];
+const TECH_COLUMNS = ['title', 'type', 'openingBid', 'stock', 'category', 'description', 'contents', 'accessUrl', 'accessInstructions', 'slug', 'order'];
 const PACK_COLUMNS = ['category', 'name', 'price', 'description', 'contents', 'docsUrl', 'accessUrl', 'accessInstructions', 'stock', 'active', 'slug', 'order'];
 const PACK_REQUIRED = ['category', 'name', 'price'];
 const TECH_REQUIRED = ['title', 'type', 'openingBid'];
@@ -102,9 +102,11 @@ function normalizeTech(raw, rowNumber) {
   if (text(value.title) && !slug) errors.push('slug could not be created from the title.');
   if (!validUrl(text(value.accessUrl))) errors.push('accessUrl must be a valid http(s) URL.');
   const order = integer(value.order);
+  let stock = integer(value.stock);
+  if (stock !== null && (!Number.isInteger(stock) || stock < 0)) { errors.push('stock must be a whole number, or blank for unlimited.'); stock = null; }
   return {
     kind: 'tech', rowNumber, errors,
-    data: { slug, title: text(value.title), type: type || null, openingBid, category: text(value.category) || 'General', description: text(value.description), included: text(value.included), contents: list(value.contents), accessUrl: text(value.accessUrl), accessInstructions: text(value.accessInstructions), ...(Number.isInteger(order) ? { order } : {}) }
+    data: { slug, title: text(value.title), type: type || null, openingBid, stock, category: text(value.category) || 'General', description: text(value.description), included: text(value.included), contents: list(value.contents), accessUrl: text(value.accessUrl), accessInstructions: text(value.accessInstructions), ...(Number.isInteger(order) ? { order } : {}) }
   };
 }
 
@@ -342,7 +344,7 @@ const sampleProblems = () => projectLots.map(lot => {
   return { problemStatementId: lot.slug.toUpperCase(), title: lot.title, description: lot.description, openingBid: lot.openingBid, requiredCategories: requiredCategories.join('|'), minimumBuy: cheapest, techItems: techItemsText(lot.techItems), category: lot.category, difficulty: lot.difficulty, organization: '', sourceUrl: '', sourceEdition: '', users: (lot.users || []).join('|'), mvp: (lot.mvp || []).join('|'), flow: lot.flow, hardPart: lot.hardPart, demoScript: lot.demoScript, order: lot.order };
 });
 const samplePacks = () => defaultPacks.map((pack, index) => ({ category: pack.category, name: pack.name, price: pack.price, description: pack.description, contents: pack.contents.join('|'), docsUrl: pack.docsUrl, accessUrl: pack.accessUrl, accessInstructions: pack.accessInstructions, stock: pack.stock ?? '', active: 'yes', slug: pack.slug, order: index }));
-const sampleTech = () => techLots.filter(([slug]) => AUCTION_EXTRAS.includes(slug)).map(([slug, title, type, category, description, openingBid], index) => ({ title, type, openingBid, category, description, contents: (EXTRA_CONTENTS[slug] || []).join('|'), accessUrl: '', accessInstructions: 'Shown to the winning team. Put the link, booking details or hint delivery instructions here.', slug, order: 20 + index }));
+const sampleTech = () => techLots.filter(([slug]) => AUCTION_EXTRAS.includes(slug)).map(([slug, title, type, category, description, openingBid], index) => ({ title, type, openingBid, stock: '', category, description, contents: (EXTRA_CONTENTS[slug] || []).join('|'), accessUrl: '', accessInstructions: 'Shown to every team that buys it. Put the link, booking details or hint delivery instructions here.', slug, order: 20 + index }));
 
 function toCsv(columns, rows) {
   const escape = value => { const s = String(value ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

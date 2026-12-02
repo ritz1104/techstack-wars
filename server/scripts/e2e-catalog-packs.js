@@ -79,7 +79,7 @@ async function main() {
     check('No bids before the auction for that item starts; card shows NOT STARTED', early.status === 400 && /has not started/.test(early.data.message) && waitingLot.auctionState === 'waiting', JSON.stringify({ status: early.status, msg: early.data.message, state: waitingLot?.auctionState }));
     const extra = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.type !== 'project' && l.status === 'open');
     const earlyExtra = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: extra._id, durationSeconds: 300 } });
-    check('Resource/tech auctions are locked until the problem-statement auction ends', earlyExtra.status === 400 && /after the problem-statement auction/.test(earlyExtra.data.message) && extra.auctionState === 'locked', JSON.stringify({ status: earlyExtra.status, msg: earlyExtra.data.message, state: extra.auctionState }));
+    check('Tech & resources cannot be auctioned, and stay locked until the problem-statement auction ends', earlyExtra.status === 400 && /not auctioned/.test(earlyExtra.data.message) && extra.auctionState === 'locked', JSON.stringify({ status: earlyExtra.status, msg: earlyExtra.data.message, state: extra.auctionState }));
     const earlyBuyNow = await api(`/api/lots/${extra._id}/buy`, { token: A.token, method: 'POST', body: {} });
     await api(`/api/admin/batches/${B}/resources-unlock`, { token: T, method: 'POST', body: { unlocked: true } });
     const unlockedExtra = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l._id === extra._id);
@@ -106,9 +106,9 @@ async function main() {
     check('Pack store stays locked while other teams still need a problem statement', earlyBuy.status === 400 && /after the problem-statement auction/.test(earlyBuy.data.message) && (lockedStore.store || lockedStore).open === false, JSON.stringify({ status: earlyBuy.status, msg: earlyBuy.data.message }));
     await win(Bt, ps('SKILLSWAP'), 20);
     await win(C, ps('TRUSTCERT'), 25);
-    const extraLater = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: extra._id, durationSeconds: 300 } });
-    check('Once every team has its problem statement, resource/tech auctions can be scheduled', extraLater.status === 201, JSON.stringify(extraLater.data).slice(0, 200));
-    await api(`/api/admin/batches/${B}/timed-auctions/${extraLater.data.auction?._id}/cancel`, { token: T, method: 'POST', body: {} });
+    const extraBid = await api(`/api/lots/${extra._id}/bid`, { token: A.token, method: 'POST', body: { amount: 30 } });
+    const extraOpen = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l._id === extra._id);
+    check('Once every team has its problem statement, tech & resources are for sale (never bid on)', extraBid.status === 400 && /not auctioned/.test(extraBid.data.message) && extraOpen.auctionState === 'waiting', JSON.stringify({ bid: extraBid.data.message, state: extraOpen?.auctionState }));
     let meA = (await api('/api/auth/me', { token: A.token })).data.team;
     check('Winning team is told which categories it still needs', meA.packsMissing.length === 5 && meA.available === 100 - 30 - 38, JSON.stringify({ missing: meA.packsMissing, available: meA.available }));
     let startRes = await api(`/api/admin/batches/${B}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 30 } });
@@ -180,14 +180,24 @@ async function main() {
     const [b2, d2] = [await me(Bt), await me(D)];
     const bStore = (await api('/api/team/packs', { token: Bt.token })).data;
     check('Swap with "refund packs" returns pack credits so both teams shop again', refundSwap.status === 200 && lotId(b2) === lotId(meD) && lotId(d2) === lotId(b1) && b2.spent < b1.spent && ((bStore.store || bStore).owned || []).length === 0, JSON.stringify({ msg: refundSwap.data.message, spent: [b1.spent, b2.spent] }));
-    // Tech & resources can be bought outright at the listed price.
-    const forSale = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.type !== 'project' && l.status === 'open' && l.auctionState === 'waiting' && l.openingBid <= 20);
+    // Tech & resources: a fixed-price shop. Many teams can buy the same item, once each, while stock lasts.
+    const forSale = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.type !== 'project' && l.status === 'open' && l.auctionState === 'waiting' && l.openingBid <= 15);
     const dBefore = await me(D);
     const bought = await api(`/api/lots/${forSale._id}/buy`, { token: D.token, method: 'POST', body: {} });
-    const twice = await api(`/api/lots/${forSale._id}/buy`, { token: Bt.token, method: 'POST', body: {} });
+    const twice = await api(`/api/lots/${forSale._id}/buy`, { token: D.token, method: 'POST', body: {} });
+    const other = await api(`/api/lots/${forSale._id}/buy`, { token: Bt.token, method: 'POST', body: {} });
     const dAfter = await me(D);
     const dWorkspace = (await api('/api/team/workspace', { token: D.token })).data;
-    check('Buy now: a team lead buys a tech/resource item at its price; the next team cannot', bought.status === 201 && twice.status === 409 && dAfter.spent === dBefore.spent + forSale.openingBid && dWorkspace.resources?.some(r => r.name === forSale.title), JSON.stringify({ bought: bought.data.message, twice: twice.data.message, spent: [dBefore.spent, dAfter.spent] }));
+    const listed = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l._id === forSale._id);
+    check('Shop: several teams buy the same item at its price, each only once; it shows in their toolkit', bought.status === 201 && twice.status === 409 && other.status === 201 && dAfter.spent === dBefore.spent + forSale.openingBid && dWorkspace.resources?.some(r => r.name === forSale.title) && listed.sold === 2 && listed.buyers.length === 2, JSON.stringify({ bought: bought.data.message, twice: twice.data.message, other: other.data.message, sold: listed?.sold }));
+    const techCsv = `title,type,openingBid,stock,category,slug
+${forSale.title},${forSale.type},${forSale.openingBid},2,${forSale.category},${forSale.slug}
+`;
+    pre = await upload(T, B, Buffer.from(techCsv), 'tech.csv');
+    await api(`/api/admin/batches/${B}/catalog/import/confirm`, { token: T, method: 'POST', body: { token: pre.data.token } });
+    const extraSoldOut = await api(`/api/lots/${forSale._id}/buy`, { token: C.token, method: 'POST', body: {} });
+    const after = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l._id === forSale._id);
+    check('Shop: stock limit from the import (stock 2) stops the third buyer', pre.status === 200 && extraSoldOut.status === 409 && /sold out/.test(extraSoldOut.data.message) && after.auctionState === 'soldout' && after.stockLeft === 0, JSON.stringify({ pre: pre.data.summary || pre.data, extraSoldOut: extraSoldOut.data.message, state: after?.auctionState }));
     check('No server errors logged', !errors.some(line => line.includes('[error]')), errors.join('').slice(0, 400));
   } finally {
     server.kill();

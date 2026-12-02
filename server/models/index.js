@@ -14,5 +14,6 @@ module.exports = {
   Evaluation: require('./Evaluation'),
   AuctionSequence: require('./AuctionSequence'),
   Pack: require('./Pack'),
-  PackPurchase: require('./PackPurchase')
+  PackPurchase: require('./PackPurchase'),
+  ExtraPurchase: require('./ExtraPurchase')
 };

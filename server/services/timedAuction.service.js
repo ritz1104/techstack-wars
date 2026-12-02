@@ -4,7 +4,6 @@ const mongoose = require('mongoose');
 const { TimedAuction, AuctionLot, Bid, Team, Resource, ResourceAllocation } = require('../models');
 const batchService = require('./batch.service');
 const ApiError = require('../utils/ApiError');
-const { assertProblemAuctionFinished } = require('./phaseGate.service');
 
 const activeStates = ['scheduled', 'active', 'paused'];
 
@@ -31,7 +30,7 @@ async function configure({ batchId, lotId, createdBy, ...input }) {
   if (['completed', 'archived'].includes(batch.status)) throw new ApiError(400, 'This batch cannot accept new auctions.');
   const lot = await AuctionLot.findOne({ _id: lotId, batch: batch._id });
   if (!lot || lot.status !== 'open') throw new ApiError(400, 'The selected lot is unavailable.');
-  if (lot.type !== 'project') await assertProblemAuctionFinished(batch._id);
+  if (lot.type !== 'project') throw new ApiError(400, 'Tech & resources are not auctioned; teams buy them at their listed price.');
   const existing = await TimedAuction.findOne({ lot: lot._id, state: { $in: activeStates } });
   if (existing) throw new ApiError(409, 'This lot already has a scheduled or active auction.');
   const category = input.category || lot.type;
@@ -59,7 +58,7 @@ async function start(id) {
   if (!['active'].includes(batch.status)) throw new ApiError(400, 'The batch must be active before an auction can start.');
   const lot = await AuctionLot.findOne({ _id: auction.lot, batch: auction.batch, status: 'open' });
   if (!lot) throw new ApiError(400, 'The auction lot is no longer eligible.');
-  if (lot.type !== 'project') await assertProblemAuctionFinished(auction.batch);
+  if (lot.type !== 'project') throw new ApiError(400, 'Tech & resources are not auctioned; teams buy them at their listed price.');
   const now = new Date();
   const updated = await TimedAuction.findOneAndUpdate(
     { _id: auction._id, state: 'scheduled' },

@@ -101,11 +101,14 @@ function batchView(batch) {
 
 async function resourcesFor(team) {
   // Auction extras the team won (packs bought in the store are listed by the store itself).
-  const [lots, allocations] = await Promise.all([
+  const { ExtraPurchase } = require('../models');
+  const [lots, allocations, purchases] = await Promise.all([
     AuctionLot.find({ batch: team.batch, winningTeam: team._id, type: { $ne: 'project' } }).select('title type category description included contents accessUrl accessInstructions winningBid'),
-    ResourceAllocation.find({ team: team._id, status: 'allocated' }).populate('resource', 'name category description usageLimits documentationUrl activationInstructions')
+    ResourceAllocation.find({ team: team._id, status: 'allocated' }).populate('resource', 'name category description usageLimits documentationUrl activationInstructions'),
+    ExtraPurchase.find({ team: team._id }).populate('lot', 'title type category description included contents accessUrl accessInstructions')
   ]);
   return [
+    ...purchases.filter(p => p.lot).map(p => ({ id: p._id, name: p.lot.title, type: p.lot.type, category: p.lot.category, description: p.lot.included || p.lot.description, contents: p.lot.contents, documentationUrl: p.lot.accessUrl, activationInstructions: p.lot.accessInstructions, price: p.price })),
     ...lots.map(lot => ({ id: lot._id, name: lot.title, type: lot.type, category: lot.category, description: lot.included || lot.description, contents: lot.contents, documentationUrl: lot.accessUrl, activationInstructions: lot.accessInstructions, price: lot.winningBid })),
     ...allocations.filter(a => a.resource).map(a => ({ id: a._id, name: a.resource.name, type: 'resource', category: a.resource.category, description: a.resource.description, usageLimits: a.resource.usageLimits, documentationUrl: a.resource.documentationUrl, activationInstructions: a.resource.activationInstructions, price: a.finalizedBid }))
   ];

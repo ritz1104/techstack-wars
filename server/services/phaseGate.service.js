@@ -3,7 +3,7 @@
 const { AuctionSequence, AuctionLot, TimedAuction, Team, Batch } = require('../models');
 const ApiError = require('../utils/ApiError');
 
-const LOCKED_MESSAGE = 'Resource and tech bidding and the pack store open after the problem-statement auction ends, so every team knows its challenge first.';
+const LOCKED_MESSAGE = 'Tech & resources and the pack store open after the problem-statement auction ends, so every team knows its challenge first.';
 
 // The problem-statement auction is "finished" when its sequence is completed or cancelled.
 // Without a sequence (problem statements auctioned one by one), it is finished once no

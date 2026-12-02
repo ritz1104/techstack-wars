@@ -30,6 +30,8 @@ const lotSchema = new mongoose.Schema({
   accessInstructions: { type: String, trim: true, default: '' },
   included: String,
   status: { type: String, enum: ['open', 'closed'], default: 'open', index: true },
+  stock: { type: Number, min: 0, default: null },                // Tech & resources: copies for sale (null = unlimited)
+  sold: { type: Number, min: 0, default: 0 },
   currentLeaderTeam: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null, index: true },
   currentLeaderUser: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   winningTeam: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null },

@@ -17,7 +17,7 @@ async function placeBid({ userId, teamId, lotId, amount }) {
       const lot = await AuctionLot.findOne({ _id: lotId, batch: (await Team.findById(teamId).session(session))?.batch }).session(session);
       if (!lot) throw new ApiError(404, 'Auction item not found.');
       if (lot.status !== 'open') throw new ApiError(400, 'This auction lot is closed.');
-      if (lot.type !== 'project') await assertProblemAuctionFinished(lot.batch);
+      if (lot.type !== 'project') throw new ApiError(400, 'Tech & resources are not auctioned. Buy them at their listed price instead.');
       const timedAuction = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['scheduled', 'active', 'paused'] } }).session(session);
       // Bids are only accepted while an auction for this item is running: no bidding on a lot
       // just because it is "open" before the instructor starts its live auction.
@@ -57,10 +57,10 @@ async function placeBid({ userId, teamId, lotId, amount }) {
   return { lot: presentLot(await AuctionLot.findById(placedLot).populate('currentLeaderTeam', 'name')), available: (await getTeamBalance(teamId)).available };
 }
 
-// Tech & resources "Buy now": the first team lead to buy an unsold item takes it at its listed
-// price (the opening bid), exactly as if it had won the item's auction.
+// Tech & resources are not auctioned: every team lead can buy each item once at its listed
+// price (the opening bid), while stock lasts (stock null = unlimited).
 async function buyNow({ userId, teamId, lotId }) {
-  const { Resource, ResourceAllocation } = require('../models');
+  const { Resource, ResourceAllocation, ExtraPurchase } = require('../models');
   const session = await mongoose.startSession();
   let bought;
   try {
@@ -71,15 +71,15 @@ async function buyNow({ userId, teamId, lotId }) {
       const lot = await AuctionLot.findOne({ _id: lotId, batch: team.batch._id }).session(session);
       if (!lot) throw new ApiError(404, 'Item not found.');
       if (lot.type === 'project') throw new ApiError(400, 'Problem statements are won in the live auction, not bought.');
-      if (lot.status !== 'open' || lot.winningTeam) throw new ApiError(409, 'Someone already got this item.');
+      if (lot.status !== 'open') throw new ApiError(400, `${lot.title} is no longer for sale.`);
       await assertProblemAuctionFinished(team.batch._id);
-      const running = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['active', 'paused', 'finalizing'] } }).session(session);
-      if (running) throw new ApiError(400, 'This item is being auctioned right now. Bid in the live auction instead.');
+      if (await ExtraPurchase.exists({ team: team._id, lot: lot._id }).session(session)) throw new ApiError(409, `Your team already owns ${lot.title}.`);
       const price = lot.openingBid;
       const { available } = await getTeamBalance(team._id, null, session);
       if (price > available) throw new ApiError(400, `${lot.title} costs ${price} TC. You have ${available} TC free after your required pack reserve.`);
-      const taken = await AuctionLot.updateOne({ _id: lot._id, status: 'open', winningTeam: null }, { $set: { status: 'closed', winningTeam: team._id, winningBid: price, currentLeaderTeam: team._id, currentLeaderUser: userId, currentBid: price } }, { session });
-      if (!taken.modifiedCount) throw new ApiError(409, 'Someone bought this item a moment ago.');
+      const stocked = await AuctionLot.updateOne({ _id: lot._id, status: 'open', $or: [{ stock: null }, { stock: { $exists: false } }, { $expr: { $lt: [{ $ifNull: ['$sold', 0] }, '$stock'] } }] }, { $inc: { sold: 1 } }, { session });
+      if (!stocked.modifiedCount) throw new ApiError(409, `${lot.title} is sold out.`);
+      await ExtraPurchase.create([{ batch: team.batch._id, team: team._id, lot: lot._id, title: lot.title, price, purchasedBy: userId }], { session });
       team.spent += price;
       await team.save({ session });
       if (lot.resource) {
@@ -88,7 +88,6 @@ async function buyNow({ userId, teamId, lotId }) {
         await ResourceAllocation.create([{ resource: resource._id, batch: team.batch._id, team: team._id, finalizedBid: price, quantity: 1, usageLimits: resource.usageLimits }], { session });
         if (resource.allocatedQuantity >= resource.quantityAvailable) await Resource.updateOne({ _id: resource._id }, { $set: { availabilityStatus: 'exhausted' } }, { session });
       }
-      await TimedAuction.updateMany({ lot: lot._id, state: 'scheduled' }, { $set: { state: 'cancelled', closedAt: new Date() } }, { session });
       bought = { title: lot.title, price };
     });
   } finally {
