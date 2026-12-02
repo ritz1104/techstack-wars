@@ -77,6 +77,9 @@ async function main() {
     const early = await api(`/api/lots/${ps('CIVICFIX')._id}/bid`, { token: A.token, method: 'POST', body: { amount: 30 } });
     const waitingLot = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.problemStatementId === 'CIVICFIX');
     check('No bids before the auction for that item starts; card shows NOT STARTED', early.status === 400 && /has not started/.test(early.data.message) && waitingLot.auctionState === 'waiting', JSON.stringify({ status: early.status, msg: early.data.message, state: waitingLot?.auctionState }));
+    const extra = (await api(`/api/lots?batchId=${B}`)).data.lots.find(l => l.type !== 'project' && l.status === 'open');
+    const earlyExtra = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: extra._id, durationSeconds: 300 } });
+    check('Resource/tech auctions are locked until the problem-statement auction ends', earlyExtra.status === 400 && /after the problem-statement auction/.test(earlyExtra.data.message) && extra.auctionState === 'locked', JSON.stringify({ status: earlyExtra.status, msg: earlyExtra.data.message, state: extra.auctionState }));
     const runAuction = async (lot, amount) => {
       const made = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: lot._id, durationSeconds: 300, startingBid: Math.min(amount, lot.openingBid) } });
       return api(`/api/admin/batches/${B}/timed-auctions/${made.data.auction._id}/start`, { token: T, method: 'POST', body: {} });
@@ -90,8 +93,15 @@ async function main() {
     const closedCivic = await api(`/api/admin/batches/${B}/lots/${ps('CIVICFIX')._id}/close`, { token: T, method: 'POST', body: {} });
     const afterClose = (await api(`/api/batches/${B}/problem-auction`, { token: A.token })).data;
     check('Closing the lot by hand ends its auction (no double charge later)', closedCivic.status === 200 && !afterClose.standaloneAuction, JSON.stringify(closedCivic.data).slice(0, 200));
+    const lockedStore = (await api('/api/team/packs', { token: A.token })).data;
+    const anyPack = lockedStore.store?.categories?.flatMap(c => c.packs)[0] || lockedStore.categories?.flatMap(c => c.packs)[0];
+    const earlyBuy = await api(`/api/team/packs/${anyPack?.id}/buy`, { token: A.token, method: 'POST', body: {} });
+    check('Pack store stays locked while other teams still need a problem statement', earlyBuy.status === 400 && /after the problem-statement auction/.test(earlyBuy.data.message) && (lockedStore.store || lockedStore).open === false, JSON.stringify({ status: earlyBuy.status, msg: earlyBuy.data.message }));
     await win(Bt, ps('SKILLSWAP'), 20);
     await win(C, ps('TRUSTCERT'), 25);
+    const extraLater = await api(`/api/admin/batches/${B}/timed-auctions`, { token: T, method: 'POST', body: { lotId: extra._id, durationSeconds: 300 } });
+    check('Once every team has its problem statement, resource/tech auctions can be scheduled', extraLater.status === 201, JSON.stringify(extraLater.data).slice(0, 200));
+    await api(`/api/admin/batches/${B}/timed-auctions/${extraLater.data.auction?._id}/cancel`, { token: T, method: 'POST', body: {} });
     let meA = (await api('/api/auth/me', { token: A.token })).data.team;
     check('Winning team is told which categories it still needs', meA.packsMissing.length === 5 && meA.available === 100 - 30 - 38, JSON.stringify({ missing: meA.packsMissing, available: meA.available }));
     let startRes = await api(`/api/admin/batches/${B}/build-sprint/start`, { token: T, method: 'POST', body: { durationMinutes: 30 } });

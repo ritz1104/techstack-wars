@@ -5,6 +5,7 @@ const { AuctionLot, Bid, Team, TimedAuction } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { getTeamBalance } = require('./team.service');
 const { presentLot } = require('./auction.service');
+const { assertProblemAuctionFinished } = require('./phaseGate.service');
 
 async function placeBid({ userId, teamId, lotId, amount }) {
   if (!Number.isInteger(amount) || amount <= 0 || amount % 5 !== 0) throw new ApiError(400, 'Bid must be a positive multiple of 5 TechCoins.');
@@ -16,6 +17,7 @@ async function placeBid({ userId, teamId, lotId, amount }) {
       const lot = await AuctionLot.findOne({ _id: lotId, batch: (await Team.findById(teamId).session(session))?.batch }).session(session);
       if (!lot) throw new ApiError(404, 'Auction item not found.');
       if (lot.status !== 'open') throw new ApiError(400, 'This auction lot is closed.');
+      if (lot.type !== 'project') await assertProblemAuctionFinished(lot.batch);
       const timedAuction = await TimedAuction.findOne({ lot: lot._id, state: { $in: ['scheduled', 'active', 'paused'] } }).session(session);
       // Bids are only accepted while an auction for this item is running: no bidding on a lot
       // just because it is "open" before the instructor starts its live auction.

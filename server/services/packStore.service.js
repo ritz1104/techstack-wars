@@ -3,6 +3,7 @@
 const mongoose = require('mongoose');
 const { Team, AuctionLot, Pack, PackPurchase } = require('../models');
 const ApiError = require('../utils/ApiError');
+const { problemAuctionStatus, assertProblemAuctionFinished, LOCKED_MESSAGE } = require('./phaseGate.service');
 const { CATEGORIES, defaultPacks, requiredCategoriesBySlug, DEFAULT_REQUIRED, LEGACY_PLACEHOLDER } = require('../constants/packs');
 
 // Pack store. After winning a problem statement a team must buy at least one pack in every
@@ -60,6 +61,8 @@ async function buy(teamId, userId, packId, { auto = false } = {}) {
   if (!mongoose.isValidObjectId(packId)) throw new ApiError(400, 'Invalid pack.');
   return inTransaction(async session => {
     const { team, lot } = await loadTeam(teamId, session);
+    // Teams shop only once every team knows its challenge (the admin's auto-buy is exempt).
+    if (!auto) await assertProblemAuctionFinished(team.batch._id);
     const pack = await Pack.findOne({ _id: packId, batch: team.batch._id, active: true }).session(session);
     if (!pack) throw new ApiError(404, 'That pack is not available in your store.');
     const owned = await PackPurchase.find({ team: team._id }).session(session);
@@ -97,8 +100,10 @@ async function storeFor(teamId) {
   const ownedCategories = new Set(owned.map(p => p.category));
   const names = [...new Set([...required, ...packs.map(p => p.category)])].sort((a, b) => (required.includes(b) - required.includes(a)) || categoryOrder(a) - categoryOrder(b) || a.localeCompare(b));
   const missing = required.filter(category => !ownedCategories.has(category));
+  const gate = team.batch ? await problemAuctionStatus(team.batch._id) : { finished: false };
   return {
-    open: Boolean(lot) && PURCHASE_PHASES.includes(team.batch?.phase),
+    open: Boolean(lot) && PURCHASE_PHASES.includes(team.batch?.phase) && gate.finished,
+    lockedReason: gate.finished ? null : `${LOCKED_MESSAGE} ${gate.reason || ''}`.trim(),
     project: lot ? { title: lot.title } : null,
     required, missing,
     cheapestToFinish: cheapestCost(packs, missing).total,

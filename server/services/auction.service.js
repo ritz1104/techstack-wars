@@ -21,10 +21,12 @@ async function listLots(batchId = null) {
     TimedAuction.find({ ...query, state: { $in: ['scheduled', 'active', 'paused', 'finalizing'] } }).select('lot state deadline').lean()
   ]);
   // "open" only means not sold yet; auctionState says whether bidding is actually running.
+  // Resource and tech items stay "locked" until the problem-statement auction is over.
+  const { finished } = await require('./phaseGate.service').problemAuctionStatus(batchId);
   const byLot = new Map(running.map(auction => [String(auction.lot), auction]));
   return lots.map(lot => {
     const auction = byLot.get(String(lot._id));
-    const auctionState = lot.status !== 'open' ? 'closed' : auction?.state === 'active' ? 'live' : auction?.state === 'paused' ? 'paused' : auction?.state === 'finalizing' ? 'closing' : 'waiting';
+    const auctionState = lot.status !== 'open' ? 'closed' : auction?.state === 'active' ? 'live' : auction?.state === 'paused' ? 'paused' : auction?.state === 'finalizing' ? 'closing' : lot.type !== 'project' && !finished ? 'locked' : 'waiting';
     return { ...presentLot(lot), auctionState, auctionDeadline: auction?.state === 'active' ? auction.deadline : null };
   });
 }

@@ -42,7 +42,8 @@ async function get(batchId) {
   }
   // serverTime lets every browser correct for a wrong phone/laptop clock, so all
   // students see the same countdown.
-  return { sequence: sequence || null, standaloneAuction: standalone || null, eligibleTeams, currentBids, serverTime: Date.now() };
+  const gate = await require('./phaseGate.service').problemAuctionStatus(batchId);
+  return { sequence: sequence || null, standaloneAuction: standalone || null, resourcesUnlocked: gate.finished, resourcesLockedReason: gate.reason || null, eligibleTeams, currentBids, serverTime: Date.now() };
 }
 
 async function configure({ batchId, createdBy, lotOrder, ...input }) {
